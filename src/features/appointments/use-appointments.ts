@@ -169,17 +169,13 @@ export function useAppointments() {
     );
   }, [rows, fhirQ.data]);
 
-  // A query that has never succeeded drops its error while it tries again; keep
-  // counting it as failed so the page doesn't flip back to "loading" each time.
-  const fhirFailed = !!fhirQ.error || (!fhirQ.data && fhirQ.errorUpdateCount > 0);
-
   return {
     mrn,
     appointments,
     // Until both sources have answered, an empty list doesn't mean "no visits".
-    loading: loading || (fhirQ.isLoading && !fhirFailed),
+    loading: loading || (fhirQ.isLoading && !fhirQ.failed),
     /** At least one of the two sources could not be read. */
-    failed: localFailed || fhirFailed,
+    failed: localFailed || fhirQ.failed,
     isFetching: fhirQ.isFetching,
     refresh: () => Promise.all([mrn ? load(mrn) : Promise.resolve(), fhirQ.refresh()]),
   };

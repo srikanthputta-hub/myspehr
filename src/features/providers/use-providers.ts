@@ -96,11 +96,8 @@ export function useProviders(): {
   const queries = [medsQ, compsQ, obsQ];
   const isFetching = queries.some((q) => q.isFetching);
   const refresh = () => Promise.all(queries.map((q) => q.refresh()));
-  // A query that has never succeeded drops its error while it tries again.
-  const hasFailed = (q: (typeof queries)[number]) =>
-    !!q.error || (!q.data && q.errorUpdateCount > 0);
-  const failed = queries.some(hasFailed);
-  const stillLoading = queries.some((q) => q.isLoading && !hasFailed(q));
+  const failed = queries.some((q) => q.failed);
+  const stillLoading = queries.some((q) => q.isLoading && !q.failed);
 
   // 1) Discrete CareTeam
   if (careTeam.length > 0) {

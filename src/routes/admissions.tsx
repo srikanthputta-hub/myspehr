@@ -114,8 +114,6 @@ function AdmissionsPage() {
   const mrn = useActiveMrn();
   const q = useFhirEncounters(mrn);
   const encounters = q.data ?? [];
-  // A query that has never succeeded drops its error while it tries again.
-  const failed = !!q.error || (!q.data && q.errorUpdateCount > 0);
 
   return (
     <DetailPageShell
@@ -128,9 +126,9 @@ function AdmissionsPage() {
         updatedAt={q.dataUpdatedAt}
         onRefresh={q.refresh}
         isFetching={q.isFetching}
-        failed={failed}
+        failed={q.failed}
       />
-      {failed && !q.data ? (
+      {q.failed && q.data === undefined ? (
         <LoadError what="your hospital stays" onRetry={q.refresh} retrying={q.isFetching} />
       ) : q.isLoading ? (
         <div className="space-y-3">
