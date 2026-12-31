@@ -76,33 +76,56 @@ export function useAppointments() {
   const attemptedProviderResolution = useRef<Set<string>>(new Set());
   const [rows, setRows] = useState<AppointmentRowWithMeta[]>([]);
   const [loading, setLoading] = useState(true);
+  const [localFailed, setLocalFailed] = useState(false);
+  const activeMrn = useRef<string | null>(null);
 
   const fhirQ = useFhirAppointments(mrn);
 
   const fetchRows = useCallback(async (m: string): Promise<AppointmentRow[]> => {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("appointments")
       .select("*")
       .eq("patient_mrn", m)
       .order("scheduled_for", { ascending: true });
+    if (error) throw error;
     return data ?? [];
   }, []);
 
   const load = useCallback(async (m: string) => {
-    const rows = await fetchRows(m);
+    let rows: AppointmentRow[];
+    try {
+      rows = await fetchRows(m);
+    } catch (e) {
+      console.error("[appointments] saved visits did not load", e);
+      if (activeMrn.current !== m) return;
+      // Keep whatever is already on screen; the page says it may be out of date.
+      setLocalFailed(true);
+      setLoading(false);
+      return;
+    }
+    if (activeMrn.current !== m) return;
     setRows(rows);
+    setLocalFailed(false);
     setLoading(false);
     if (!rows.some((row) => !row.provider) || attemptedProviderResolution.current.has(m)) return;
     attemptedProviderResolution.current.add(m);
-    const result = await resolveProviders({ data: { mrn: m } });
-    if (result.provider && result.updated > 0) {
-      setRows(await fetchRows(m));
+    // Filling in a missing provider name is a bonus: the visits are already shown.
+    try {
+      const result = await resolveProviders({ data: { mrn: m } });
+      if (result.provider && result.updated > 0) {
+        const updated = await fetchRows(m);
+        if (activeMrn.current === m) setRows(updated);
+      }
+    } catch (e) {
+      console.error("[appointments] provider lookup failed", e);
     }
   }, [fetchRows, resolveProviders]);
 
   useEffect(() => {
+    activeMrn.current = mrn;
+    setRows([]);
+    setLocalFailed(false);
     if (!mrn) {
-      setRows([]);
       setLoading(false);
       return;
     }
@@ -146,10 +169,18 @@ export function useAppointments() {
     );
   }, [rows, fhirQ.data]);
 
+  // A query that has never succeeded drops its error while it tries again; keep
+  // counting it as failed so the page doesn't flip back to "loading" each time.
+  const fhirFailed = !!fhirQ.error || (!fhirQ.data && fhirQ.errorUpdateCount > 0);
+
   return {
     mrn,
     appointments,
-    loading: loading && fhirQ.isLoading,
+    // Until both sources have answered, an empty list doesn't mean "no visits".
+    loading: loading || (fhirQ.isLoading && !fhirFailed),
+    /** At least one of the two sources could not be read. */
+    failed: localFailed || fhirFailed,
+    isFetching: fhirQ.isFetching,
     refresh: () => Promise.all([mrn ? load(mrn) : Promise.resolve(), fhirQ.refresh()]),
   };
 }

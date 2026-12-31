@@ -42,6 +42,8 @@ function ChatPage() {
   const { providers } = useProviders();
   const mrn = useActiveMrn();
   const provider = providers.find((p) => p.id === providerId);
+  const providerName =
+    provider?.name ?? (providerId === "support-desk" ? "Hospital Support Desk" : "Provider");
   const storageKey = `${mrn ?? "anon"}:${providerId}`;
 
   const [messages, setMessages] = useState<ChatMsg[]>([]);
@@ -56,6 +58,15 @@ function ChatPage() {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }, [messages]);
 
+  // Keep the newest message in view when the keyboard opens and the list gets shorter.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => el.scrollTo({ top: el.scrollHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   const send = () => {
     const text = draft.trim();
     if (!text) return;
@@ -69,12 +80,16 @@ function ChatPage() {
   };
 
   return (
-    <main className="flex flex-col h-[100dvh] bg-background">
+    <main className="flex flex-col h-full bg-background sm:h-[calc(90vh-4rem)] sm:min-h-[540px]">
       <header
-        className="px-4 py-3 flex items-center gap-3 border-b border-white/[0.06] text-primary-foreground"
+        className="shrink-0 px-4 py-2 flex items-center gap-3 border-b border-white/[0.06] text-primary-foreground"
         style={{ background: "var(--gradient-hero)" }}
       >
-        <Link to="/messages" className="p-1 -ml-1 text-white/80 hover:text-white">
+        <Link
+          to="/messages"
+          aria-label="Back to messages"
+          className="-ml-3 -mr-2 grid h-11 w-11 shrink-0 place-items-center text-white/80 hover:text-white"
+        >
           <ArrowLeft className="w-5 h-5" />
         </Link>
         <div
@@ -87,24 +102,24 @@ function ChatPage() {
           <UserRound className="w-4 h-4" style={{ color: sectionColors.records }} />
         </div>
         <div className="min-w-0">
-          <p className="text-sm font-semibold truncate text-white">
-            {provider?.name ?? "Provider"}
+          <p className="text-[15px] font-semibold leading-snug break-words text-white">
+            {providerName}
           </p>
           {provider?.role && (
-            <p className="text-[11px] text-white/60 truncate">{provider.role}</p>
+            <p className="text-[11px] text-white/60 break-words">{provider.role}</p>
           )}
         </div>
       </header>
 
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-5 space-y-3">
-        <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-[11px] text-amber-200/90">
+      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto px-4 py-5 space-y-3">
+        <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-xs text-amber-200/90">
           <span className="font-semibold">Coming soon:</span> two-way secure messaging with your
           care team. Messages you send here are stored locally on this device only and are not
           yet delivered to your provider.
         </div>
         {messages.length === 0 ? (
           <p className="text-center text-sm text-muted-foreground mt-8">
-            Start the conversation with {provider?.name ?? "your provider"}.
+            Start the conversation with {provider || providerId === "support-desk" ? providerName : "your provider"}.
           </p>
         ) : (
           messages.map((m) => (
@@ -119,9 +134,9 @@ function ChatPage() {
                     : "bg-card border border-white/[0.06] text-foreground"
                 }`}
               >
-                <p>{m.text}</p>
+                <p className="whitespace-pre-wrap break-words">{m.text}</p>
                 <p
-                  className={`text-[10px] mt-1 ${
+                  className={`text-[11px] mt-1 ${
                     m.from === "patient" ? "text-primary-foreground/70" : "text-muted-foreground"
                   }`}
                 >
@@ -129,6 +144,7 @@ function ChatPage() {
                     hour: "numeric",
                     minute: "2-digit",
                   })}
+                  {m.from === "patient" && " · Saved on this device only"}
                 </p>
               </div>
             </div>
@@ -141,18 +157,20 @@ function ChatPage() {
           e.preventDefault();
           send();
         }}
-        className="border-t border-white/[0.06] bg-card px-3 py-3 flex items-center gap-2"
+        className="shrink-0 border-t border-white/[0.06] bg-card px-3 py-3 flex items-center gap-2"
       >
         <input
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           placeholder="Type a message…"
-          className="flex-1 h-11 px-4 rounded-full bg-background border border-border text-sm focus:outline-none focus:ring-2 focus:ring-primary/40"
+          aria-label="Message"
+          className="flex-1 min-w-0 h-11 px-4 rounded-full bg-background border border-border text-base focus:outline-none focus:ring-2 focus:ring-primary/40"
         />
         <button
           type="submit"
           disabled={!draft.trim()}
-          className="h-11 w-11 grid place-items-center rounded-full bg-primary text-primary-foreground disabled:opacity-40 transition-opacity"
+          aria-label="Send"
+          className="h-11 w-11 shrink-0 grid place-items-center rounded-full bg-primary text-primary-foreground disabled:opacity-40 transition-opacity"
         >
           <Send className="w-4 h-4" />
         </button>

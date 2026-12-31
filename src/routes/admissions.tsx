@@ -1,6 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { BedDouble } from "lucide-react";
-import { DetailPageShell, CardShell, StatusBadge, sectionColors } from "@/components/spehr-ui";
+import {
+  DetailPageShell,
+  CardShell,
+  LoadError,
+  StatusBadge,
+  sectionColors,
+} from "@/components/spehr-ui";
 import { LiveMeta } from "@/components/live-meta";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useActiveMrn } from "@/features/_shared/use-active-mrn";
@@ -20,6 +26,12 @@ const TYPE_COLOR: Record<string, string> = {
   emer: "oklch(0.65 0.18 25)",
 };
 
+const CLASS_LABEL: Record<string, string> = {
+  IMP: "Inpatient",
+  AMB: "Outpatient",
+  EMER: "Emergency",
+};
+
 function fmt(iso: string | undefined) {
   if (!iso) return "—";
   return new Date(iso).toLocaleString("en-US", {
@@ -32,11 +44,9 @@ function fmt(iso: string | undefined) {
 }
 
 function encounterType(e: FhirEncounter): string {
+  const code = e.class?.code ?? "";
   return (
-    conceptListText(e.type) ||
-    e.class?.display ||
-    e.class?.code ||
-    ""
+    conceptListText(e.type) || e.class?.display || CLASS_LABEL[code.toUpperCase()] || code
   );
 }
 
@@ -65,7 +75,7 @@ function encounterStatusLabel(status?: string): string {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
-/** "3d 4h" / "6h" style length-of-stay, or null when either end of the stay
+/** "3 days 4 hours" / "6 hours" style length-of-stay, or null when either end of the stay
  * is missing/unparseable. Shown alongside the discharge date (QA L23: the
  * page previously showed neither). */
 function lengthOfStay(startIso?: string, endIso?: string): string | null {
@@ -76,66 +86,78 @@ function lengthOfStay(startIso?: string, endIso?: string): string | null {
   const totalHours = Math.round((end - start) / 3_600_000);
   const days = Math.floor(totalHours / 24);
   const hours = totalHours % 24;
-  if (days === 0) return `${hours}h`;
-  return hours === 0 ? `${days}d` : `${days}d ${hours}h`;
+  if (totalHours === 0) return "less than an hour";
+  const count = (n: number, unit: string) => (n ? `${n} ${unit}${n === 1 ? "" : "s"}` : "");
+  return [count(days, "day"), count(hours, "hour")].filter(Boolean).join(" ");
+}
+
+/** The stay in plain words, one fact per line, without repeating a date or a status. */
+function stayLines(e: FhirEncounter): string[] {
+  const status = e.status?.toLowerCase();
+  const statusLabel = encounterStatusLabel(e.status);
+  const start = e.period?.start ? fmt(e.period.start) : "";
+  if (status === "planned") return [start ? `Scheduled for ${start}` : "Scheduled"];
+  if (status === "cancelled" || status === "entered-in-error")
+    return [start ? `${statusLabel} · ${start}` : statusLabel];
+
+  const admitted = start ? `Admitted ${start}` : "Admission date not recorded";
+  if (e.period?.end) {
+    const los = lengthOfStay(e.period.start, e.period.end);
+    return [admitted, `Discharged ${fmt(e.period.end)}`, ...(los ? [`Length of stay: ${los}`] : [])];
+  }
+  if (status === "finished") return [admitted, "Discharged, date not recorded"];
+  if (!status || status === "unknown") return statusLabel ? [admitted, statusLabel] : [admitted];
+  return [admitted, status === "in-progress" ? "Not yet discharged" : `${statusLabel} · not yet discharged`];
 }
 
 function AdmissionsPage() {
   const mrn = useActiveMrn();
   const q = useFhirEncounters(mrn);
   const encounters = q.data ?? [];
+  // A query that has never succeeded drops its error while it tries again.
+  const failed = !!q.error || (!q.data && q.errorUpdateCount > 0);
 
   return (
     <DetailPageShell
       title="Admissions"
-      subtitle="Encounters & hospital stays"
+      subtitle="Hospital stays & visits"
       icon={BedDouble}
       color={sectionColors.admissions}
     >
-      <LiveMeta updatedAt={q.dataUpdatedAt} onRefresh={q.refresh} isFetching={q.isFetching} />
-      {q.isLoading ? (
+      <LiveMeta
+        updatedAt={q.dataUpdatedAt}
+        onRefresh={q.refresh}
+        isFetching={q.isFetching}
+        failed={failed}
+      />
+      {failed && !q.data ? (
+        <LoadError what="your hospital stays" onRetry={q.refresh} retrying={q.isFetching} />
+      ) : q.isLoading ? (
         <div className="space-y-3">
           {[0, 1].map((i) => (
             <Skeleton key={i} className="h-24 w-full rounded-2xl" />
           ))}
         </div>
-      ) : q.error ? (
-        <p className="text-sm text-destructive">Could not load encounters: {q.error.message}</p>
       ) : encounters.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No encounters on file yet.</p>
+        <p className="text-sm text-muted-foreground">No hospital stays or visits on file yet.</p>
       ) : (
         <div className="space-y-3">
           {encounters.map((e) => {
             const type = encounterType(e);
             const color = TYPE_COLOR[type.toLowerCase()] ?? sectionColors.admissions;
-            const reason = conceptListText(e.reasonCode) || "Encounter";
+            const reason = conceptListText(e.reasonCode) || "Hospital visit";
             const facility = e.serviceProvider?.display || e.location?.[0]?.location?.display || "";
-            const statusLabel = encounterStatusLabel(e.status);
-            const los = lengthOfStay(e.period?.start, e.period?.end);
             return (
-              <CardShell
-                key={e.id}
-                icon={BedDouble}
-                color={color}
-                title={reason}
-                action={type ? <StatusBadge label={type} color={color} /> : undefined}
-              >
-                {facility && <p className="text-sm">{facility}</p>}
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Admitted {fmt(e.period?.start)}
-                  {statusLabel ? ` · ${statusLabel}` : ""}
-                </p>
-                {e.period?.end ? (
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    Discharged {fmt(e.period.end)}
-                    {los ? ` · Length of stay ${los}` : ""}
-                  </p>
-                ) : (
-                  statusLabel &&
-                  !["Discharged", "Cancelled", "Entered in error"].includes(statusLabel) && (
-                    <p className="mt-0.5 text-xs text-muted-foreground">Not yet discharged</p>
-                  )
-                )}
+              <CardShell key={e.id} icon={BedDouble} color={color} title={reason}>
+                <div className="space-y-1.5">
+                  {type && <StatusBadge label={type} color={color} />}
+                  {facility && <p className="text-sm break-words">{facility}</p>}
+                  {stayLines(e).map((line) => (
+                    <p key={line} className="text-xs text-muted-foreground">
+                      {line}
+                    </p>
+                  ))}
+                </div>
               </CardShell>
             );
           })}
