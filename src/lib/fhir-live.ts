@@ -612,10 +612,12 @@ export function vitalKind(o: FhirObservation): VitalKind | null {
   }
   const text = conceptText(o.code).toLowerCase();
   if (!text) return null;
+  // Before "pulse": "Oxygen saturation … by Pulse oximetry" is not a heart
+  // rate, while "Heart rate by Pulse oximetry" is.
+  if (!/(heart|pulse) rate/.test(text) && /(oxygen|spo2|sp02|sao2|oximetry)/.test(text)) return "spo2";
   if (/(heart rate|pulse)/.test(text)) return "hr";
   if (/(blood pressure|systolic|diastolic|bp)/.test(text)) return "bp";
   if (/(respiratory rate|resp rate)/.test(text)) return "rr";
-  if (/(oxygen|spo2|sp02|sao2)/.test(text)) return "spo2";
   if (/(temperature|temp)/.test(text)) return "temp";
   return null;
 }

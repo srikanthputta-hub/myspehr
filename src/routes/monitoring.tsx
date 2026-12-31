@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Activity, FlaskConical } from "lucide-react";
-import { DetailPageShell, CardShell, sectionColors } from "@/components/spehr-ui";
+import { DetailPageShell, CardShell, LoadError, sectionColors } from "@/components/spehr-ui";
 import { LiveMeta } from "@/components/live-meta";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useActiveMrn } from "@/features/_shared/use-active-mrn";
@@ -27,6 +27,7 @@ function fmt(iso: string | undefined) {
   return new Date(iso).toLocaleString("en-US", {
     month: "short",
     day: "numeric",
+    year: "numeric",
     hour: "numeric",
     minute: "2-digit",
   });
@@ -42,16 +43,17 @@ function obsTime(o: FhirObservation): number {
  * point highlighted. Renders nothing when there's fewer than 2 points. */
 function Sparkline({ points, color }: { points: Array<{ t: number; v: number }>; color: string }) {
   if (points.length < 2) return null;
-  const w = 100;
+  const w = 80;
   const h = 28;
-  const pad = 3;
+  const pad = 4;
   const values = points.map((p) => p.v);
   const min = Math.min(...values);
   const max = Math.max(...values);
-  const span = max - min || 1;
+  const span = max - min;
   const coords = points.map((p, i) => {
     const x = pad + (i / (points.length - 1)) * (w - pad * 2);
-    const y = pad + (1 - (p.v - min) / span) * (h - pad * 2);
+    // Unchanged readings draw a level line through the middle.
+    const y = span ? pad + (1 - (p.v - min) / span) * (h - pad * 2) : h / 2;
     return [x, y] as const;
   });
   const [lastX, lastY] = coords[coords.length - 1];
@@ -59,7 +61,6 @@ function Sparkline({ points, color }: { points: Array<{ t: number; v: number }>;
     <svg
       viewBox={`0 0 ${w} ${h}`}
       className="h-7 w-20 shrink-0"
-      preserveAspectRatio="none"
       role="img"
       aria-label="Recent trend"
     >
@@ -71,7 +72,7 @@ function Sparkline({ points, color }: { points: Array<{ t: number; v: number }>;
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <circle cx={lastX} cy={lastY} r={1.8} fill={color} />
+      <circle cx={lastX} cy={lastY} r={2.5} fill={color} />
     </svg>
   );
 }
@@ -92,9 +93,17 @@ function MonitoringPage() {
     ? dedupeObservations([...allObs].sort((a, b) => obsTime(b) - obsTime(a))).slice(0, 5)
     : [];
 
-  const isLoading = primary.isLoading || (primaryList.length === 0 && fallback.isLoading);
-  const err = primary.error ?? fallback.error;
-  const updatedAt = Math.max(primary.dataUpdatedAt, fallback.dataUpdatedAt);
+  // The vitals read is enough when it returned readings. Otherwise the page
+  // relies on the read of all observations, and only a clean pair of reads
+  // may say there are no vitals on file.
+  const primaryFailed = !!primary.error || primary.isPaused;
+  const fallbackFailed = !!fallback.error || fallback.isPaused;
+  const usesPrimary = primaryList.length > 0 && vitals.length > 0;
+  const failed = usesPrimary
+    ? primaryFailed
+    : fallbackFailed || (primaryFailed && vitals.length === 0);
+  const hasData = vitals.length > 0 || (!!primary.data && !!fallback.data);
+  const updatedAt = usesPrimary ? primary.dataUpdatedAt : fallback.dataUpdatedAt;
   const isFetching = primary.isFetching || fallback.isFetching;
   const refresh = () => Promise.all([primary.refresh(), fallback.refresh()]);
 
@@ -105,15 +114,15 @@ function MonitoringPage() {
       icon={Activity}
       color={sectionColors.medications}
     >
-      <LiveMeta updatedAt={updatedAt} onRefresh={refresh} isFetching={isFetching} />
-      {isLoading ? (
+      <LiveMeta updatedAt={updatedAt} onRefresh={refresh} isFetching={isFetching} failed={failed} />
+      {!hasData && failed ? (
+        <LoadError what="your vital signs" onRetry={refresh} retrying={isFetching} />
+      ) : !hasData ? (
         <div className="space-y-3">
           {[0, 1, 2].map((i) => (
             <Skeleton key={i} className="h-20 w-full rounded-2xl" />
           ))}
         </div>
-      ) : err ? (
-        <p className="text-sm text-destructive">Could not load vitals: {err.message}</p>
       ) : vitals.length > 0 ? (
         <div className="space-y-3">
           {vitals.map(({ kind, label, obs }) => {
@@ -126,8 +135,8 @@ function MonitoringPage() {
                 title={label}
               >
                 <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-lg font-semibold">{observationValue(obs)}</p>
+                  <div className="min-w-0">
+                    <p className="break-words text-lg font-semibold">{observationValue(obs)}</p>
                     <p className="mt-1 text-xs text-muted-foreground">
                       {fmt(obs.effectiveDateTime ?? obs.issued)}
                     </p>
@@ -142,7 +151,7 @@ function MonitoringPage() {
         <div className="space-y-3">
           <div>
             <h3 className="text-sm font-semibold text-foreground">Last recorded readings</h3>
-            <p className="mt-0.5 text-[11.5px] text-muted-foreground">
+            <p className="mt-0.5 text-xs text-muted-foreground">
               No vital signs recorded for this encounter — showing the latest observations on file.
             </p>
           </div>
@@ -153,10 +162,10 @@ function MonitoringPage() {
               color={sectionColors.medications}
               title={conceptText(o.code) || "Observation"}
             >
-              <div className="flex items-center gap-2">
-                <p className="text-lg font-semibold">{observationValue(o)}</p>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <p className="min-w-0 break-words text-lg font-semibold">{observationValue(o)}</p>
                 {!isVitalSign(o) && (
-                  <span className="text-[9.5px] font-bold uppercase tracking-wider rounded-full px-1.5 py-[2px] bg-sky-400/10 text-sky-300 ring-1 ring-sky-400/30">
+                  <span className="shrink-0 text-[11px] leading-4 font-medium uppercase tracking-wide rounded-full px-2 py-0.5 bg-sky-400/10 text-sky-300 ring-1 ring-sky-400/30">
                     Lab
                   </span>
                 )}
