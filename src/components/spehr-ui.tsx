@@ -33,7 +33,7 @@ export function DetailPageShell({
   return (
     <main className="pb-6">
       <header
-        className="px-6 pt-10 pb-8 relative overflow-hidden text-primary-foreground"
+        className="px-6 pt-4 pb-6 sm:pt-8 relative overflow-hidden text-primary-foreground"
         style={{ background: "var(--gradient-hero)" }}
       >
         <div
@@ -47,7 +47,7 @@ export function DetailPageShell({
         <div className="relative">
           <Link
             to="/dashboard"
-            className="inline-flex items-center gap-1.5 text-xs text-white/70 hover:text-white transition-colors mb-6"
+            className="-ml-2 mb-1 inline-flex h-11 items-center gap-1.5 px-2 text-xs text-white/70 hover:text-white transition-colors"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             Back to dashboard
@@ -62,16 +62,16 @@ export function DetailPageShell({
             >
               <Icon className="w-5 h-5" style={{ color }} />
             </div>
-            <div className="min-w-0">
-              <h1 className="text-xl font-semibold tracking-tight text-white truncate">
+            <div className="min-w-0 break-words">
+              <h1 className="text-xl font-semibold leading-tight tracking-tight text-white">
                 {title}
               </h1>
               {subtitle && (
-                <p className="text-xs text-white/60 mt-0.5 truncate">{subtitle}</p>
+                <p className="text-xs text-white/60 mt-0.5">{subtitle}</p>
               )}
             </div>
           </div>
-          <p className="text-[11px] text-white/50 mt-4 font-mono">
+          <p className="text-[11px] text-white/60 mt-3 font-mono">
             {maskedPatientMrn(patient)}
           </p>
         </div>
@@ -109,9 +109,13 @@ export function CardShell({
         >
           <Icon className="w-[18px] h-[18px]" style={{ color }} />
         </div>
-        <div className="flex-1 min-w-0 flex items-center justify-between gap-2">
-          <h3 className="font-semibold text-foreground text-[15px]">{title}</h3>
-          {action}
+        {/* The title wraps beside the action; the action only drops below it
+            when there isn't room for even one word of the title. */}
+        <div className="flex-1 min-w-0 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <h3 className="grow shrink basis-24 max-w-full break-words font-semibold leading-snug text-foreground text-[15px]">
+            {title}
+          </h3>
+          {action && <div className="flex max-w-full shrink-0 items-center gap-2">{action}</div>}
         </div>
       </div>
       <div className="px-5 py-4">{children}</div>
@@ -122,7 +126,7 @@ export function CardShell({
 export function StatusBadge({ label, color }: { label: string; color: string }) {
   return (
     <span
-      className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wider shrink-0"
+      className="inline-flex max-w-full items-center px-2 py-0.5 rounded-full text-[11px] leading-4 font-medium uppercase tracking-wide shrink-0"
       style={{
         color,
         backgroundColor: `color-mix(in oklab, ${color} 10%, transparent)`,

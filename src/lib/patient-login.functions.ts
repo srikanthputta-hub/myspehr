@@ -50,7 +50,7 @@ export const verifyPatientLogin = createServerFn({ method: "POST" })
         | undefined;
 
       if (!patientResource) {
-        return { ok: false as const };
+        return { ok: false as const, reason: "not_found" as const };
       }
 
       return {
@@ -64,7 +64,7 @@ export const verifyPatientLogin = createServerFn({ method: "POST" })
         },
       };
     } catch {
-      // Backend/FHIR error — fail closed.
-      return { ok: false as const };
+      // Backend/FHIR error — fail closed, but never call a real MRN wrong.
+      return { ok: false as const, reason: "unavailable" as const };
     }
   });
