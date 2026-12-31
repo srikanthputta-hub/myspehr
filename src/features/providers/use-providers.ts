@@ -63,6 +63,15 @@ function normalizeName(name: string): string {
   return name.trim().replace(/[,;]+$/, "").replace(/\s+/g, " ");
 }
 
+/** Someone who recorded a result or a reading may be a doctor, a nurse or a lab
+ * technician; go by the letters after the name rather than guessing. */
+function performerRole(name: string | undefined): string {
+  if (/\b(CLT|MLT|MLS|CLS)\b/.test(name ?? "")) return "Lab technician";
+  if (/\b(RN|LPN|LVN|BSN|MSN)\b/.test(name ?? "")) return "Nurse";
+  if (/\bdr\b|\b(md|do|mbbs)$/i.test((name ?? "").trim())) return "Attending";
+  return "Care team member";
+}
+
 /**
  * Care team for the active MRN. Priority order:
  *   1. Discrete FHIR CareTeam.participant (via local snapshot).
@@ -70,12 +79,25 @@ function normalizeName(name: string): string {
  *      Observation.performer, and Composition.author.
  *   3. Hospital support-desk fallback derived from encounter facility.
  */
-export function useProviders(): { providers: ProviderItem[]; loading: boolean } {
+export function useProviders(): {
+  providers: ProviderItem[];
+  loading: boolean;
+  /** Part or all of the care team could not be read. */
+  failed: boolean;
+  isFetching: boolean;
+  refresh: () => Promise<unknown>;
+} {
   const mrn = useActiveMrn();
   const { careTeam, encounters, loading } = useSharedPatientData(mrn);
   const medsQ = useFhirMedications(mrn);
   const compsQ = useFhirComposition(mrn);
   const obsQ = useFhirObservationsAll(mrn);
+
+  const queries = [medsQ, compsQ, obsQ];
+  const isFetching = queries.some((q) => q.isFetching);
+  const refresh = () => Promise.all(queries.map((q) => q.refresh()));
+  const failed = queries.some((q) => q.failed);
+  const stillLoading = queries.some((q) => q.isLoading && !q.failed);
 
   // 1) Discrete CareTeam
   if (careTeam.length > 0) {
@@ -97,7 +119,7 @@ export function useProviders(): { providers: ProviderItem[]; loading: boolean } 
         organization: m.organization,
       });
     }
-    if (providers.length > 0) return { providers, loading };
+    if (providers.length > 0) return { providers, loading, failed: false, isFetching, refresh };
   }
 
   // 2) Expanded human-name parse
@@ -124,16 +146,17 @@ export function useProviders(): { providers: ProviderItem[]; loading: boolean } 
   for (const o of obsQ.data ?? []) {
     const performers = (o as unknown as { performer?: Array<{ display?: string; reference?: string }> }).performer ?? [];
     for (const p of performers) {
-      // Prefer Practitioner references; otherwise rely on looksLikePerson.
-      const role = p.reference?.startsWith("Practitioner/") ? "Attending" : "Attending";
-      add(p.display, role);
+      add(p.display, performerRole(p.display));
     }
   }
 
   if (parsed.length > 0) {
     return {
       providers: parsed,
-      loading: loading && medsQ.isLoading && compsQ.isLoading && obsQ.isLoading,
+      loading: stillLoading,
+      failed,
+      isFetching,
+      refresh,
     };
   }
 
@@ -154,6 +177,9 @@ export function useProviders(): { providers: ProviderItem[]; loading: boolean } 
         isFallback: true,
       },
     ],
-    loading: loading && medsQ.isLoading && compsQ.isLoading && obsQ.isLoading,
+    loading: stillLoading,
+    failed,
+    isFetching,
+    refresh,
   };
 }
