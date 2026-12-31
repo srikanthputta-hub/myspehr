@@ -39,11 +39,11 @@ export function LiveMeta({
     : null;
   return (
     <div className="mb-3 px-1">
-      <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.14em] text-muted-foreground">
-        <span className="flex items-center gap-2">
+      <div className="flex items-center justify-between gap-3 text-[11px] uppercase tracking-[0.1em] text-muted-foreground">
+        <span className="flex min-w-0 items-center gap-2">
           <span
             className={cn(
-              "inline-block w-1.5 h-1.5 rounded-full",
+              "inline-block shrink-0 w-1.5 h-1.5 rounded-full",
               failed ? "bg-amber-400/90" : asOf ? "bg-emerald-400/90" : "bg-muted-foreground/50",
             )}
           />
@@ -59,13 +59,13 @@ export function LiveMeta({
           type="button"
           onClick={() => void onRefresh()}
           disabled={isFetching}
-          className="-my-3 -mr-2 inline-flex h-11 items-center gap-1.5 px-2 text-muted-foreground hover:text-foreground disabled:opacity-60 transition-colors"
+          className="-my-3 -mr-2 inline-flex h-11 shrink-0 items-center gap-1.5 px-2 text-muted-foreground hover:text-foreground disabled:opacity-60 transition-colors"
         >
           <RefreshCw className={cn("w-3 h-3", isFetching && "animate-spin")} />
           Refresh
         </button>
       </div>
-      <p className="mt-1 text-[10.5px] normal-case tracking-normal text-muted-foreground/70">
+      <p className="mt-1 text-[11px] normal-case tracking-normal text-muted-foreground">
         {label && !failed ? `Updated ${label}. ` : ""}
         New chart entries can take a minute or two to show up here.
       </p>
