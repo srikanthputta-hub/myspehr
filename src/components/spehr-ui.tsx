@@ -150,6 +150,43 @@ export function ErrorState({ message }: { message: string }) {
   return <p className="text-xs text-destructive">{message}</p>;
 }
 
+/**
+ * Shown in place of a list or a figure whose read failed, so a patient never
+ * takes "we could not load it" for "there is nothing". `what` completes
+ * "We couldn't load …", e.g. "your medications".
+ */
+export function LoadError({
+  what,
+  onRetry,
+  retrying = false,
+}: {
+  what: string;
+  onRetry: () => void | Promise<unknown>;
+  retrying?: boolean;
+}) {
+  return (
+    <div
+      role="alert"
+      className="rounded-2xl border border-white/[0.06] px-5 py-4"
+      style={{ background: "var(--gradient-card)", boxShadow: "var(--shadow-soft)" }}
+    >
+      <p className="text-sm font-medium text-foreground">We couldn't load {what}.</p>
+      <p className="mt-1 text-xs text-muted-foreground">
+        This doesn't mean there is nothing on file. Check your connection and try again.
+      </p>
+      <button
+        type="button"
+        onClick={() => void onRetry()}
+        disabled={retrying}
+        className="mt-3 inline-flex h-11 items-center gap-2 rounded-xl border border-border bg-card px-4 text-sm font-medium transition-colors hover:bg-accent disabled:opacity-60"
+      >
+        {retrying && <Loader2 className="h-4 w-4 animate-spin" />}
+        Retry
+      </button>
+    </div>
+  );
+}
+
 /* ---------- Color tokens used across SPEHR sections --------------------- */
 
 export const sectionColors = {

@@ -11,10 +11,13 @@ export function LiveMeta({
   updatedAt,
   onRefresh,
   isFetching,
+  failed = false,
 }: {
   updatedAt: number | null | undefined;
   onRefresh: () => void | Promise<unknown>;
   isFetching: boolean;
+  /** The latest read failed: say so instead of claiming the page is live. */
+  failed?: boolean;
 }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -30,7 +33,7 @@ export function LiveMeta({
   // phrasing only in the secondary explanatory line below, where it reads
   // as a plain-language gloss on that timestamp rather than a second,
   // competing claim.
-  const label = updatedAt ? formatAgo(now - updatedAt) : "just now";
+  const label = updatedAt ? formatAgo(now - updatedAt) : null;
   const asOf = updatedAt
     ? new Date(updatedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
     : null;
@@ -38,21 +41,33 @@ export function LiveMeta({
     <div className="mb-3 px-1">
       <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.14em] text-muted-foreground">
         <span className="flex items-center gap-2">
-          <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400/90" />
-          {asOf ? `Live · as of ${asOf}` : "Live"}
+          <span
+            className={cn(
+              "inline-block w-1.5 h-1.5 rounded-full",
+              failed ? "bg-amber-400/90" : asOf ? "bg-emerald-400/90" : "bg-muted-foreground/50",
+            )}
+          />
+          {failed
+            ? asOf
+              ? `Not updated since ${asOf}`
+              : "Not loaded"
+            : asOf
+              ? `Live · as of ${asOf}`
+              : "Loading"}
         </span>
         <button
           type="button"
           onClick={() => void onRefresh()}
           disabled={isFetching}
-          className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-foreground disabled:opacity-60 transition-colors"
+          className="-my-3 -mr-2 inline-flex h-11 items-center gap-1.5 px-2 text-muted-foreground hover:text-foreground disabled:opacity-60 transition-colors"
         >
           <RefreshCw className={cn("w-3 h-3", isFetching && "animate-spin")} />
           Refresh
         </button>
       </div>
       <p className="mt-1 text-[10.5px] normal-case tracking-normal text-muted-foreground/70">
-        Updated {label} — new chart entries can take a minute or two to show up here.
+        {label && !failed ? `Updated ${label}. ` : ""}
+        New chart entries can take a minute or two to show up here.
       </p>
     </div>
   );
