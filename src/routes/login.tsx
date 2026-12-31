@@ -19,8 +19,9 @@ export const Route = createFileRoute("/login")({
 });
 
 // MRN-only login, by explicit product decision: MRN alone is enough to
-// sign in, so a failure can only mean one thing.
+// sign in, so a refused login can only mean one thing.
 const MRN_NOT_FOUND_MESSAGE = "MRN not found. Please check and try again.";
+const UNREACHABLE_MESSAGE = "We couldn't reach the hospital. Please try again.";
 
 function LoginPage() {
   const navigate = useNavigate();
@@ -59,36 +60,35 @@ function LoginPage() {
       // Kick the silent FHIR sync after the next tick so it never blocks
       // the navigation or paint. UI fills in via realtime as rows arrive.
       setTimeout(() => {
-        void sync(normalized, { purge: true, force: true }).catch((err) => {
-          const msg = err instanceof Error ? err.message : "Sync failed";
-          toast.error(msg);
+        void sync(normalized, { purge: true, force: true }).catch(() => {
+          toast.error("We couldn't update your records just now. Please try again later.");
         });
       }, 0);
     } catch {
-      // Network/server-fn error — same message, never a stack trace or
-      // "backend not configured" detail to an unauthenticated caller.
-      toast.error(MRN_NOT_FOUND_MESSAGE);
+      // Network/server-fn error — says nothing about the MRN, and never shows a
+      // stack trace or "backend not configured" detail to an unauthenticated caller.
+      toast.error(UNREACHABLE_MESSAGE);
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <main className="h-full flex flex-col text-foreground">
-      <header className="px-6 py-6 flex items-center border-b border-white/[0.06] backdrop-blur-md bg-white/[0.02]">
+    <main className="min-h-full flex flex-col text-foreground">
+      <header className="px-6 py-6 max-sm:short:py-3 flex items-center border-b border-white/[0.06] backdrop-blur-md bg-white/[0.02]">
         <span className="text-xl font-bold tracking-tight">MySpehr</span>
       </header>
 
-      <div className="flex-1 flex items-center justify-center px-6 py-8">
+      <div className="flex-1 flex items-center justify-center px-6 py-8 max-sm:short:py-4">
         <div
-          className="w-full max-w-md rounded-2xl border border-white/[0.08] bg-white/[0.03] backdrop-blur-2xl p-8 sm:p-10"
+          className="w-full max-w-md rounded-2xl border border-white/[0.08] bg-white/[0.03] backdrop-blur-2xl p-8 max-sm:short:p-6 sm:p-10"
           style={{ boxShadow: "var(--shadow-card)" }}
         >
-          <div className="flex justify-center py-6">
+          <div className="flex justify-center py-6 max-sm:short:py-0">
             <img
               src={logoUrl}
               alt="S Group Private Network"
-              className="h-40 w-auto drop-shadow-xl"
+              className="h-40 max-sm:short:h-28 w-auto drop-shadow-xl"
             />
           </div>
 
@@ -96,7 +96,7 @@ function LoginPage() {
             <div>
               <label
                 htmlFor="mrn"
-                className="block text-[11px] font-medium text-muted-foreground/70 mb-1.5 pl-0.5"
+                className="block text-[11px] font-medium text-muted-foreground mb-1.5 pl-0.5"
               >
                 MRN
               </label>
@@ -105,12 +105,13 @@ function LoginPage() {
                 type="text"
                 inputMode="numeric"
                 pattern="[0-9]*"
+                maxLength={32}
                 required
                 value={mrn}
                 onChange={(e) => setMrn(e.target.value.replace(/\D/g, ""))}
                 placeholder="MRN- "
                 autoComplete="off"
-                className="w-full h-12 px-4 rounded-xl bg-white/[0.04] border border-white/[0.08] text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-transparent transition font-mono tracking-wider"
+                className="w-full h-12 px-4 scroll-mb-24 rounded-xl bg-white/[0.04] border border-white/[0.08] text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-transparent transition font-mono tracking-wider"
               />
             </div>
 
@@ -132,7 +133,7 @@ function LoginPage() {
         </div>
       </div>
 
-      <footer className="px-6 pb-10 pt-4 text-center text-[11px] text-muted-foreground/60 max-w-xl mx-auto">
+      <footer className="px-6 pb-[max(2.5rem,env(safe-area-inset-bottom))] max-sm:short:pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 text-center text-[11px] text-muted-foreground max-w-xl mx-auto">
         Disclaimer: All patient data displayed in this system is 100% fabricated for
         simulation purposes and contains no real Protected Health Information (PHI).
       </footer>

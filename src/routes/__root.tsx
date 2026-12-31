@@ -17,7 +17,7 @@ import { BottomNav } from "@/components/bottom-nav";
 
 function NotFoundComponent() {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4">
+    <div className="flex min-h-dvh items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
         <h1 className="text-7xl font-bold text-foreground">404</h1>
         <h2 className="mt-4 text-xl font-semibold text-foreground">Page not found</h2>
@@ -27,7 +27,7 @@ function NotFoundComponent() {
         <div className="mt-6">
           <Link
             to="/"
-            className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+            className="inline-flex h-11 items-center justify-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
           >
             Go home
           </Link>
@@ -42,7 +42,7 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
   const router = useRouter();
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4">
+    <div className="flex min-h-dvh items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
         <h1 className="text-xl font-semibold tracking-tight text-foreground">
           This page didn't load
@@ -56,13 +56,13 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
               router.invalidate();
               reset();
             }}
-            className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+            className="inline-flex h-11 items-center justify-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
           >
             Try again
           </button>
           <a
             href="/"
-            className="inline-flex items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+            className="inline-flex h-11 items-center justify-center rounded-md border border-input bg-background px-4 text-sm font-medium text-foreground transition-colors hover:bg-accent"
           >
             Go home
           </a>
@@ -76,7 +76,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   head: () => ({
     meta: [
       { charSet: "utf-8" },
-      { name: "viewport", content: "width=device-width, initial-scale=1" },
+      { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" },
       { title: "MySpehr" },
       { name: "description", content: "My SPEHR Link is a patient portal app for accessing health records and managing appointments." },
       { name: "author", content: "S Group" },
@@ -140,17 +140,24 @@ function RootComponent() {
   // sane floor and a generous ceiling instead of a fixed percentage, and the
   // OUTER page scrolls normally (like any other web page) if a short window
   // ever needs more room than that ceiling allows.
+  // On phones the height is `dvh`, not `vh`: `100vh` ignores the browser's own
+  // bars, which then cover the bottom tabs. The top inset sits on the frame,
+  // not the scrolling part, so nothing scrolls up under the clock or notch.
   return (
     <QueryClientProvider client={queryClient}>
-      <div className="h-screen w-full flex items-center justify-center overflow-hidden bg-slate-950 sm:h-auto sm:min-h-screen sm:overflow-y-auto sm:py-6">
-        <div className="relative w-full max-w-md sm:max-w-xl flex flex-col overflow-hidden bg-background shadow-2xl h-full sm:h-auto sm:min-h-[600px] sm:max-h-[90vh] sm:rounded-[2.5rem]">
+      <div className="h-dvh w-full flex items-center justify-center overflow-hidden bg-slate-950 sm:h-auto sm:min-h-screen sm:overflow-y-auto sm:py-6">
+        <div className="relative w-full max-w-md sm:max-w-xl flex flex-col overflow-hidden bg-background shadow-2xl h-full pt-[env(safe-area-inset-top)] sm:pt-0 sm:h-auto sm:min-h-[600px] sm:max-h-[90vh] sm:rounded-[2.5rem]">
           <div className="flex-1 overflow-y-auto">
             <Outlet />
           </div>
           <BottomNav />
         </div>
       </div>
-      <Toaster position="top-center" richColors />
+      <Toaster
+        position="top-center"
+        richColors
+        mobileOffset={{ top: "calc(env(safe-area-inset-top) + 16px)" }}
+      />
     </QueryClientProvider>
   );
 }
