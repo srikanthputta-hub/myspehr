@@ -1,4 +1,4 @@
-import { useState, type ComponentType, type ReactNode } from "react";
+import { useId, useState, type ComponentType, type ReactNode } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import {
   Menu,
@@ -25,7 +25,7 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
-import { DetailPageShell, CardShell, sectionColors } from "@/components/spehr-ui";
+import { DetailPageShell, CardShell, ListSkeleton, LoadError, sectionColors } from "@/components/spehr-ui";
 import { patientStore } from "@/lib/patient-store";
 import { clearAllChatHistory } from "@/lib/chat-storage";
 import { useActiveMrn } from "@/features/_shared/use-active-mrn";
@@ -122,11 +122,11 @@ function MorePage() {
       <div className="space-y-5">
         {SECTIONS.map((sec) => (
           <CardShell key={sec.title} icon={Menu} color={sectionColors.records} title={sec.title}>
-            <ul className="divide-y divide-white/[0.05]">
+            <ul className="-my-2 divide-y divide-white/[0.05]">
               {sec.items.map((item) => {
                 const Icon = item.icon;
                 const inner = (
-                  <div className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
+                  <div className="flex items-center gap-3 py-3">
                     <div
                       className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
                       style={{ backgroundColor: "color-mix(in oklab, var(--brand) 10%, transparent)" }}
@@ -134,8 +134,8 @@ function MorePage() {
                       <Icon className="w-[18px] h-[18px]" style={{ color: "var(--brand)" }} />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-foreground truncate">{item.label}</p>
-                      <p className="text-xs text-muted-foreground truncate">{item.desc}</p>
+                      <p className="text-sm font-medium text-foreground">{item.label}</p>
+                      <p className="text-xs text-muted-foreground">{item.desc}</p>
                     </div>
                     <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0" />
                   </div>
@@ -150,7 +150,7 @@ function MorePage() {
                       <button
                         type="button"
                         onClick={() => setOpenKey(item.key)}
-                        className="w-full text-left hover:bg-white/[0.02]"
+                        className="block w-full text-left hover:bg-white/[0.02]"
                       >
                         {inner}
                       </button>
@@ -181,7 +181,7 @@ function MorePage() {
       >
         <Row label="Language">
           <Select value={language} onValueChange={setLanguage}>
-            <SelectTrigger className="w-[140px]"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="h-11 w-[140px]"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="en">English</SelectItem>
               <SelectItem value="es">Español</SelectItem>
@@ -221,9 +221,9 @@ function MorePage() {
             a placeholder rather than removed outright, so the roadmap intent
             stays visible without implying it works today. */}
         <ToggleRow label="Biometric sign-in" checked={false} onChange={() => {}} disabled />
-        <p className="text-[11px] text-muted-foreground -mt-1.5">
-          Placeholder — not available yet. Sign-in is MRN-only in this demo; there's no
-          biometric auth behind this toggle.
+        <p className="text-xs text-muted-foreground">
+          Fingerprint and face sign-in are not available yet. In this demo you sign in with your
+          medical record number (MRN).
         </p>
         <ToggleRow label="Share anonymous analytics" checked={analytics} onChange={setAnalytics} />
         <p className="text-xs text-muted-foreground pt-2">
@@ -247,7 +247,7 @@ function MorePage() {
           </p>
           <a
             href="mailto:support@myspehr.live"
-            className="block rounded-lg border border-white/[0.08] px-3 py-2.5 hover:bg-white/[0.04]"
+            className="block break-words rounded-lg border border-white/[0.08] px-3 py-3 hover:bg-white/[0.04]"
           >
             📧 support@myspehr.live
           </a>
@@ -297,6 +297,11 @@ function MorePage() {
   );
 }
 
+// Clear of the screen edges on a phone, scrolling inside when it is taller
+// than the screen, with a corner X that is big enough to tap.
+const DIALOG_CLASS =
+  "w-[calc(100%-2rem)] max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl sm:rounded-2xl [&>button]:right-1 [&>button]:top-1 [&>button]:grid [&>button]:h-11 [&>button]:w-11 [&>button]:place-items-center";
+
 function SimpleDialog({
   open,
   onClose,
@@ -314,20 +319,20 @@ function SimpleDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-sm">
+      <DialogContent className={DIALOG_CLASS}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
-        <div className="space-y-3 py-2">{children}</div>
-        <DialogFooter>
+        <div className="space-y-2">{children}</div>
+        <DialogFooter className="gap-2">
           {onSave ? (
             <>
-              <Button variant="ghost" onClick={onClose}>Cancel</Button>
-              <Button onClick={onSave}>Save</Button>
+              <Button variant="ghost" className="h-11" onClick={onClose}>Cancel</Button>
+              <Button className="h-11" onClick={onSave}>Save</Button>
             </>
           ) : (
-            <Button onClick={onClose}>Close</Button>
+            <Button className="h-11" onClick={onClose}>Close</Button>
           )}
         </DialogFooter>
       </DialogContent>
@@ -335,10 +340,10 @@ function SimpleDialog({
   );
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
+function Row({ label, htmlFor, children }: { label: string; htmlFor?: string; children: ReactNode }) {
   return (
     <div className="flex items-center justify-between gap-3">
-      <Label className="text-sm">{label}</Label>
+      <Label htmlFor={htmlFor} className="flex min-h-11 flex-1 items-center text-sm">{label}</Label>
       {children}
     </div>
   );
@@ -355,9 +360,16 @@ function ToggleRow({
   onChange: (v: boolean) => void;
   disabled?: boolean;
 }) {
+  const id = useId();
   return (
-    <Row label={label}>
-      <Switch checked={checked} onCheckedChange={onChange} disabled={disabled} />
+    <Row label={label} htmlFor={id}>
+      <Switch
+        id={id}
+        checked={checked}
+        onCheckedChange={onChange}
+        disabled={disabled}
+        className="data-[state=unchecked]:bg-white/20"
+      />
     </Row>
   );
 }
@@ -398,28 +410,37 @@ function TrainingDialog({ open, onClose }: { open: boolean; onClose: () => void 
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-sm">
+      <DialogContent className={DIALOG_CLASS}>
         <DialogHeader>
           <DialogTitle>Training & Education</DialogTitle>
           <DialogDescription>
-            {activeConditions.length > 0
+            {cq.isLoading && !cq.failed
+              ? "Finding modules for your conditions."
+              : activeConditions.length > 0
               ? "Modules matched to your active conditions."
               : "General health & wellness modules."}
           </DialogDescription>
         </DialogHeader>
-        <ul className="space-y-2 text-sm py-2">
+        {cq.failed && !cq.data && (
+          <LoadError what="your conditions" onRetry={cq.refresh} retrying={cq.isFetching} />
+        )}
+        {cq.isLoading && !cq.failed ? (
+          <ListSkeleton />
+        ) : (
+        <ul className="space-y-2 text-sm">
           {modules.map((t) => (
             <li
               key={t}
-              className="rounded-lg border border-white/[0.08] px-3 py-2.5 hover:bg-white/[0.04] cursor-pointer"
+              className="rounded-lg border border-white/[0.08] px-3 py-3 hover:bg-white/[0.04] cursor-pointer"
               onClick={() => toast.info(`Opening "${t}"…`)}
             >
               {t}
             </li>
           ))}
         </ul>
+        )}
         <DialogFooter>
-          <Button onClick={onClose}>Close</Button>
+          <Button className="h-11" onClick={onClose}>Close</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

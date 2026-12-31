@@ -1,6 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { User, IdCard, MapPin, Phone, LifeBuoy } from "lucide-react";
-import { DetailPageShell, CardShell, sectionColors } from "@/components/spehr-ui";
+import { DetailPageShell, CardShell, LoadError, sectionColors } from "@/components/spehr-ui";
 import { LiveMeta } from "@/components/live-meta";
 import { Skeleton } from "@/components/ui/skeleton";
 import { patientStore } from "@/lib/patient-store";
@@ -23,6 +23,15 @@ function addressText(p: FhirPatient | null) {
 
 function phone(p: FhirPatient | null) {
   return p?.telecom?.find((t) => t.system === "phone")?.value ?? "";
+}
+
+function fmtBirthDate(iso?: string) {
+  if (!iso) return "";
+  // Read as local midnight: on its own the date means UTC midnight, which is
+  // the day before in the Americas. A year or month alone is shown as it is.
+  const d = new Date(`${iso}T00:00:00`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
 function ProfilePage() {
@@ -54,8 +63,11 @@ function ProfilePage() {
       icon={User}
       color={sectionColors.records}
     >
-      <LiveMeta updatedAt={q.dataUpdatedAt} onRefresh={q.refresh} isFetching={q.isFetching} />
+      <LiveMeta updatedAt={q.dataUpdatedAt} onRefresh={q.refresh} isFetching={q.isFetching} failed={q.failed} />
 
+      {q.failed && !patient ? (
+        <LoadError what="your profile" onRetry={q.refresh} retrying={q.isFetching} />
+      ) : (
       <div className="space-y-3">
         <CardShell icon={IdCard} color={sectionColors.records} title="Identity">
           <div className="space-y-3 text-sm">
@@ -63,7 +75,7 @@ function ProfilePage() {
             {/* Masked — a screenshot of the Profile page shouldn't leak the
                 full, trivially-enumerable MRN (see QA finding C5). */}
             <Field label="MRN" value={maskMrn(mrn)} mono loading={!mrn} />
-            <Field label="Date of birth" value={patient?.birthDate ?? ""} loading={q.isLoading} />
+            <Field label="Date of birth" value={fmtBirthDate(patient?.birthDate)} loading={q.isLoading} />
             <Field label="Gender" value={patient?.gender ?? ""} capitalize loading={q.isLoading} />
           </div>
         </CardShell>
@@ -73,18 +85,21 @@ function ProfilePage() {
         </CardShell>
 
         <CardShell icon={Phone} color={sectionColors.medications} title="Contact number">
-          <Field value={phone(patient)} mono loading={q.isLoading} block />
+          <Field value={phone(patient)} loading={q.isLoading} block />
         </CardShell>
 
-        {(contactName || contactPhone) && (
-          <CardShell icon={LifeBuoy} color={sectionColors.allergies} title="Emergency contact">
-            <div className="space-y-2 text-sm">
-              {contactName && <Field label="Name" value={contactName} />}
-              {contactPhone && <Field label="Phone" value={contactPhone} mono />}
+        <CardShell icon={LifeBuoy} color={sectionColors.allergies} title="Emergency contact">
+          {contactName || contactPhone ? (
+            <div className="space-y-3 text-sm">
+              <Field label="Name" value={contactName} />
+              <Field label="Phone" value={contactPhone ?? ""} />
             </div>
-          </CardShell>
-        )}
+          ) : (
+            <Field value="" loading={q.isLoading} block />
+          )}
+        </CardShell>
       </div>
+      )}
 
       <button
         onClick={onSignOut}
@@ -112,16 +127,16 @@ function Field({
   block?: boolean;
 }) {
   const content = loading ? (
-    <Skeleton className="h-4 w-40" />
+    <Skeleton className={block ? "h-5 w-40" : "mt-0.5 h-5 w-40"} />
   ) : value ? (
-    <p className={`mt-0.5 ${mono ? "font-mono" : ""} ${capitalize ? "capitalize" : ""}`}>{value}</p>
+    <p className={`${block ? "" : "mt-0.5"} break-words ${mono ? "font-mono" : ""} ${capitalize ? "capitalize" : ""}`}>{value}</p>
   ) : (
-    <p className="mt-0.5 text-muted-foreground">Not on file</p>
+    <p className={`${block ? "" : "mt-0.5"} text-muted-foreground`}>Not on file</p>
   );
-  if (block) return <div>{content}</div>;
+  if (block) return <div className="text-sm">{content}</div>;
   return (
     <div>
-      {label && <p className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground">{label}</p>}
+      {label && <p className="text-[11px] uppercase tracking-[0.18em] text-muted-foreground">{label}</p>}
       {content}
     </div>
   );
