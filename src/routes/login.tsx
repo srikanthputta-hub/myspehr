@@ -46,7 +46,9 @@ function LoginPage() {
       // data never touch the browser first.
       const result = await verifyLogin({ data: { mrnDigits: digits } });
       if (!result.ok) {
-        toast.error(MRN_NOT_FOUND_MESSAGE);
+        toast.error(
+          result.reason === "unavailable" ? UNREACHABLE_MESSAGE : MRN_NOT_FOUND_MESSAGE,
+        );
         setLoading(false);
         return;
       }
