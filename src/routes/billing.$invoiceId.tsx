@@ -118,6 +118,10 @@ function InvoiceDetailPage() {
     },
   });
 
+  // Each stays true while something that never loaded is trying again.
+  const invoiceFailed = invoiceQ.isError || (!invoiceQ.data && invoiceQ.errorUpdateCount > 0);
+  const chargesFailed = chargesQ.isError || (!chargesQ.data && chargesQ.errorUpdateCount > 0);
+
   const invoice = invoiceQ.data;
   const charges = chargesQ.data ?? [];
   const patient = patientQ.data ?? null;
@@ -168,7 +172,7 @@ function InvoiceDetailPage() {
         )}
       </div>
 
-      {invoiceQ.error && !invoice ? (
+      {invoiceFailed && !invoice ? (
         <div className="mx-4 mt-4">
           <LoadError
             what="this invoice"
@@ -197,7 +201,7 @@ function InvoiceDetailPage() {
         </section>
       ) : (
       <section className="print-invoice mx-4 mt-4 rounded-2xl border border-white/[0.06] bg-card p-5 print:m-0 print:rounded-none print:border-0 print:bg-white print:text-black">
-        {(invoiceQ.error || (chargesQ.error && chargesQ.data)) && (
+        {(invoiceFailed || (chargesFailed && chargesQ.data)) && (
           <div className="print:hidden">
             <LiveMeta
               updatedAt={Math.min(invoiceQ.dataUpdatedAt, chargesQ.dataUpdatedAt || Infinity)}
@@ -250,14 +254,14 @@ function InvoiceDetailPage() {
 
         {/* Items */}
         <div className="py-4">
-          {chargesQ.isPending ? (
-            <Skeleton className="h-32 w-full" />
-          ) : !chargesQ.data ? (
+          {!chargesQ.data && chargesFailed ? (
             <LoadError
               what="the charges on this invoice"
               onRetry={() => chargesQ.refetch()}
               retrying={chargesQ.isFetching}
             />
+          ) : !chargesQ.data ? (
+            <Skeleton className="h-32 w-full" />
           ) : charges.length === 0 ? (
             <EmptyState message="No itemized charges for this invoice." />
           ) : (
@@ -275,7 +279,7 @@ function InvoiceDetailPage() {
                   const category = chargeCategory(c);
                   return (
                     <tr key={c.id} className="align-top border-b last:border-b-0 border-white/[0.04] print:border-black/10">
-                      <td className="py-2 pr-2 break-words">
+                      <td className="py-2 pr-2 [overflow-wrap:anywhere]">
                         {c.code?.text ?? "—"}
                         {/* No room for a category column on a phone. */}
                         {category && (
@@ -330,6 +334,9 @@ function InvoiceDetailPage() {
           body { background: white !important; color: black !important; }
           nav, header:not(.print-invoice header), footer:not(.print-invoice footer),
           [data-bottom-nav], .print\\:hidden { display: none !important; }
+          /* The app frame is one screen high; let a long invoice run over pages. */
+          div:has(.print-invoice) { display: block !important; height: auto !important; min-height: 0 !important; max-height: none !important; overflow: visible !important; }
+          .print-invoice tr { break-inside: avoid; }
           .print-invoice { box-shadow: none !important; }
         }
       `}</style>

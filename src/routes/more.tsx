@@ -363,7 +363,13 @@ function ToggleRow({
   const id = useId();
   return (
     <Row label={label} htmlFor={id}>
-      <Switch id={id} checked={checked} onCheckedChange={onChange} disabled={disabled} />
+      <Switch
+        id={id}
+        checked={checked}
+        onCheckedChange={onChange}
+        disabled={disabled}
+        className="data-[state=unchecked]:bg-white/20"
+      />
     </Row>
   );
 }
@@ -408,17 +414,17 @@ function TrainingDialog({ open, onClose }: { open: boolean; onClose: () => void 
         <DialogHeader>
           <DialogTitle>Training & Education</DialogTitle>
           <DialogDescription>
-            {cq.isLoading
+            {cq.isLoading && !cq.failed
               ? "Finding modules for your conditions."
               : activeConditions.length > 0
               ? "Modules matched to your active conditions."
               : "General health & wellness modules."}
           </DialogDescription>
         </DialogHeader>
-        {cq.error && !cq.data && (
+        {cq.failed && !cq.data && (
           <LoadError what="your conditions" onRetry={cq.refresh} retrying={cq.isFetching} />
         )}
-        {cq.isLoading ? (
+        {cq.isLoading && !cq.failed ? (
           <ListSkeleton />
         ) : (
         <ul className="space-y-2 text-sm">

@@ -24,7 +24,7 @@ import { formatCurrency } from "@/lib/utils";
 
 export const Route = createFileRoute("/billing")({
   head: () => ({ meta: [{ title: "Billing — My SPEHR Link" }] }),
-  component: BillingPage,
+  component: BillingRoute,
 });
 
 const STATUS_COLOR: Record<string, string> = {
@@ -87,11 +87,20 @@ function isDue(inv: FhirInvoice) {
   return inv.status === "issued" || inv.status === "outstanding";
 }
 
-function BillingPage() {
+/**
+ * The list does not load behind an open invoice, but paying is held here,
+ * above both, so opening an invoice while a payment is on its way and coming
+ * back cannot send it twice.
+ */
+function BillingRoute() {
+  const payment = usePayInvoice();
+  const showingInvoice = useChildMatches().length > 0;
+  return showingInvoice ? <Outlet /> : <BillingPage payment={payment} />;
+}
+
+function usePayInvoice() {
   const mrn = useActiveMrn();
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
-  const showingInvoice = useChildMatches().length > 0;
   const [payingId, setPayingId] = useState<string | null>(null);
   // Invoices paid here that the hospital has not marked as paid yet.
   const [sentIds, setSentIds] = useState<ReadonlySet<string>>(new Set());
@@ -102,31 +111,6 @@ function BillingPage() {
   // button has a chance to visually disable. This ref blocks that
   // immediately, in the same synchronous click handler.
   const submittingInvoiceIdsRef = useRef<Set<string>>(new Set());
-
-  const invoicesQuery = useQuery({
-    queryKey: ["fhir", "invoices", mrn],
-    enabled: !!mrn,
-    staleTime: 15_000,
-    refetchOnWindowFocus: true,
-    queryFn: async () => {
-      const res = await fhirProxy<FhirBundle<FhirInvoice>>({
-        method: "GET",
-        path: "/Invoice",
-        query: { subject: `Patient/${mrn}`, _sort: "-date" },
-      });
-      if (!res.ok || !res.data) {
-        throw new Error(`Could not load invoices (status ${res.status})`);
-      }
-      return (res.data.entry ?? [])
-        .map((e) => e.resource)
-        .filter((r): r is FhirInvoice => r?.resourceType === "Invoice");
-    },
-  });
-
-  const invoices = invoicesQuery.data ?? [];
-  const due = invoices.filter(isDue);
-  const outstanding = due.reduce((sum, i) => sum + invoiceAmount(i).value, 0);
-  const outstandingKnown = !!invoicesQuery.data && due.every(hasAmount);
 
   const payMutation = useMutation({
     mutationFn: async (inv: FhirInvoice) => {
@@ -189,9 +173,41 @@ function BillingPage() {
     },
   });
 
-  // The invoice page is a child of this route. This component stays mounted
-  // behind it, so the double-payment guard above survives opening an invoice.
-  if (showingInvoice) return <Outlet />;
+  return { payingId, sentIds, submittingInvoiceIdsRef, payMutation };
+}
+
+function BillingPage({ payment }: { payment: ReturnType<typeof usePayInvoice> }) {
+  const { payingId, sentIds, submittingInvoiceIdsRef, payMutation } = payment;
+  const mrn = useActiveMrn();
+  const navigate = useNavigate();
+
+  const invoicesQuery = useQuery({
+    queryKey: ["fhir", "invoices", mrn],
+    enabled: !!mrn,
+    staleTime: 15_000,
+    refetchOnWindowFocus: true,
+    queryFn: async () => {
+      const res = await fhirProxy<FhirBundle<FhirInvoice>>({
+        method: "GET",
+        path: "/Invoice",
+        query: { subject: `Patient/${mrn}`, _sort: "-date" },
+      });
+      if (!res.ok || !res.data) {
+        throw new Error(`Could not load invoices (status ${res.status})`);
+      }
+      return (res.data.entry ?? [])
+        .map((e) => e.resource)
+        .filter((r): r is FhirInvoice => r?.resourceType === "Invoice");
+    },
+  });
+
+  // Stays true while a list that never loaded is trying again.
+  const failed =
+    invoicesQuery.isError || (!invoicesQuery.data && invoicesQuery.errorUpdateCount > 0);
+  const invoices = invoicesQuery.data ?? [];
+  const due = invoices.filter(isDue);
+  const outstanding = due.reduce((sum, i) => sum + invoiceAmount(i).value, 0);
+  const outstandingKnown = !!invoicesQuery.data && due.every(hasAmount);
 
   return (
     <DetailPageShell
@@ -200,7 +216,7 @@ function BillingPage() {
       icon={Receipt}
       color={sectionColors.appointments}
     >
-      {invoicesQuery.data && invoicesQuery.error && (
+      {invoicesQuery.data && failed && (
         <LiveMeta
           updatedAt={invoicesQuery.dataUpdatedAt}
           onRefresh={() => invoicesQuery.refetch()}
@@ -213,7 +229,7 @@ function BillingPage() {
         <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">
           Outstanding balance
         </p>
-        {invoicesQuery.isPending ? (
+        {!invoicesQuery.data && !failed ? (
           <Skeleton className="mt-1 h-9 w-40" />
         ) : (
           <p className="mt-1 text-3xl font-semibold tabular-nums">
@@ -222,18 +238,18 @@ function BillingPage() {
         )}
       </div>
 
-      {invoicesQuery.isPending ? (
-        <div className="space-y-3">
-          {[0, 1].map((i) => (
-            <Skeleton key={i} className="h-32 w-full rounded-2xl" />
-          ))}
-        </div>
-      ) : !invoicesQuery.data ? (
+      {!invoicesQuery.data && failed ? (
         <LoadError
           what="your invoices"
           onRetry={() => invoicesQuery.refetch()}
           retrying={invoicesQuery.isFetching}
         />
+      ) : !invoicesQuery.data ? (
+        <div className="space-y-3">
+          {[0, 1].map((i) => (
+            <Skeleton key={i} className="h-32 w-full rounded-2xl" />
+          ))}
+        </div>
       ) : invoices.length === 0 ? (
         <EmptyState message="No invoices on file." />
       ) : (

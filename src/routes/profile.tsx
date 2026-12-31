@@ -63,9 +63,9 @@ function ProfilePage() {
       icon={User}
       color={sectionColors.records}
     >
-      <LiveMeta updatedAt={q.dataUpdatedAt} onRefresh={q.refresh} isFetching={q.isFetching} failed={!!q.error} />
+      <LiveMeta updatedAt={q.dataUpdatedAt} onRefresh={q.refresh} isFetching={q.isFetching} failed={q.failed} />
 
-      {q.error && !patient ? (
+      {q.failed && !patient ? (
         <LoadError what="your profile" onRetry={q.refresh} retrying={q.isFetching} />
       ) : (
       <div className="space-y-3">
@@ -88,14 +88,16 @@ function ProfilePage() {
           <Field value={phone(patient)} loading={q.isLoading} block />
         </CardShell>
 
-        {(contactName || contactPhone) && (
-          <CardShell icon={LifeBuoy} color={sectionColors.allergies} title="Emergency contact">
+        <CardShell icon={LifeBuoy} color={sectionColors.allergies} title="Emergency contact">
+          {contactName || contactPhone ? (
             <div className="space-y-3 text-sm">
               <Field label="Name" value={contactName} />
               <Field label="Phone" value={contactPhone ?? ""} />
             </div>
-          </CardShell>
-        )}
+          ) : (
+            <Field value="" loading={q.isLoading} block />
+          )}
+        </CardShell>
       </div>
       )}
 
