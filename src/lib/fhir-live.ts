@@ -268,6 +268,9 @@ interface UseLiveFhirOpts<TOut> {
 
 export function useLiveFhir<TOut>(opts: UseLiveFhirOpts<TOut>): UseQueryResult<TOut, Error> & {
   refresh: () => Promise<unknown>;
+  /** The latest read failed. Unlike `isError`, this stays true while a page
+   * that never loaded is trying again, so its error does not blink away. */
+  failed: boolean;
 } {
   const qc = useQueryClient();
   const q = useQuery({
@@ -283,7 +286,8 @@ export function useLiveFhir<TOut>(opts: UseLiveFhirOpts<TOut>): UseQueryResult<T
     },
   });
   const refresh = useCallback(() => qc.invalidateQueries({ queryKey: opts.key }), [qc, opts.key]);
-  return Object.assign(q, { refresh });
+  const failed = q.isError || (q.data === undefined && q.errorUpdateCount > 0);
+  return Object.assign(q, { refresh, failed });
 }
 
 /* ---------- Resource-specific helpers ---------- */
