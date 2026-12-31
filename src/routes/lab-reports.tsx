@@ -161,9 +161,9 @@ function ResultValue({ o, unit = true }: { o: FhirObservation; unit?: boolean })
       {unit && o.valueQuantity?.unit ? ` ${o.valueQuantity.unit}` : ""}
       {direction && (
         <span
-          className={`ml-1.5 font-medium ${labSeverity(o) === "critical" ? "text-rose-300" : "text-amber-300"}`}
+          className={`font-medium ${labSeverity(o) === "critical" ? "text-rose-300" : "text-amber-300"}`}
         >
-          {direction}
+          {` ${direction}`}
         </span>
       )}
     </>
@@ -202,7 +202,7 @@ function referenceRangeText(o: FhirObservation): string {
 function LabReportsPage() {
   const mrn = useActiveMrn();
   const q = useFhirLabs(mrn);
-  const failed = !!q.error || q.isPaused;
+  const failed = q.failed || q.isPaused;
   const labs = dedupeObservations(q.data ?? []);
   const [selected, setSelected] = useState<FhirObservation | null>(null);
 

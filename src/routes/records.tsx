@@ -238,8 +238,8 @@ function RecordsPage() {
   const active = conditions.filter((c) => conditionStatus(c).toLowerCase() === "active");
   const resolved = conditions.filter((c) => conditionStatus(c).toLowerCase() !== "active");
 
-  const conditionsFailed = !!cq.error || cq.isPaused;
-  const allergiesFailed = !!aq.error || aq.isPaused;
+  const conditionsFailed = cq.failed || cq.isPaused;
+  const allergiesFailed = aq.failed || aq.isPaused;
   // Two lists on one page: the time shown is the older of the two.
   const updatedTimes = [cq.dataUpdatedAt, aq.dataUpdatedAt].filter(Boolean);
   const updatedAt = updatedTimes.length ? Math.min(...updatedTimes) : null;

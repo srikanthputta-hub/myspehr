@@ -96,8 +96,8 @@ function MonitoringPage() {
   // The vitals read is enough when it returned readings. Otherwise the page
   // relies on the read of all observations, and only a clean pair of reads
   // may say there are no vitals on file.
-  const primaryFailed = !!primary.error || primary.isPaused;
-  const fallbackFailed = !!fallback.error || fallback.isPaused;
+  const primaryFailed = primary.failed || primary.isPaused;
+  const fallbackFailed = fallback.failed || fallback.isPaused;
   const usesPrimary = primaryList.length > 0 && vitals.length > 0;
   const failed = usesPrimary
     ? primaryFailed

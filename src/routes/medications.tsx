@@ -134,7 +134,7 @@ function MedGroup({ id, title, items }: { id: string; title: string; items: Fhir
 function MedicationsPage() {
   const mrn = useActiveMrn();
   const q = useFhirMedications(mrn);
-  const failed = !!q.error || q.isPaused;
+  const failed = q.failed || q.isPaused;
   const all = dedupeMedications(q.data ?? []);
 
   const administered = all.filter((m) => medicationGroup(m) === "administered");

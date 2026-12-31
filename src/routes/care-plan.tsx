@@ -108,7 +108,7 @@ function CarePlanPage() {
 
   // Everything here comes from the Composition; the DocumentReference only
   // adds an optional line to the summary, so it never decides the page state.
-  const failed = !!cq.error || cq.isPaused;
+  const failed = cq.failed || cq.isPaused;
   const isFetching = cq.isFetching || dq.isFetching;
 
   const handlePrint = () => window.print();
@@ -189,7 +189,7 @@ function SummaryView({
         color={sectionColors.records}
         title={title}
         action={
-          <Button size="sm" variant="ghost" className="-my-1 -mr-2 h-11 gap-1.5 text-xs print:hidden" onClick={onPrint}>
+          <Button size="sm" variant="ghost" className="-my-1 -mr-3 h-11 gap-1.5 px-2 text-xs print:hidden" onClick={onPrint}>
             <Printer className="w-3.5 h-3.5" /> Print
           </Button>
         }
