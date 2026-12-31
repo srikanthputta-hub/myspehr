@@ -18,6 +18,7 @@ import {
   type FhirCondition,
   type FhirAllergyIntolerance,
 } from "@/lib/fhir-live";
+import { formatDay } from "@/lib/utils";
 
 export const Route = createFileRoute("/records")({
   head: () => ({ meta: [{ title: "Records — My SPEHR Link" }] }),
@@ -83,7 +84,7 @@ function ConditionRow({ c }: { c: FhirCondition }) {
             <Detail label="Body site" value={conceptListText(c.bodySite)} />
           )}
           {c.onsetDateTime && (
-            <Detail label="Onset" value={new Date(c.onsetDateTime).toLocaleDateString()} />
+            <Detail label="Onset" value={formatDay(c.onsetDateTime)} />
           )}
           {c.note?.[0]?.text && (
             <div className="pt-2">

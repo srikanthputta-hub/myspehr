@@ -365,7 +365,7 @@ function LabReportsPage() {
                       </span>
                       {sev === "critical"
                         ? "This value is flagged as critical. Your care team is usually notified directly when a result comes back like this — if you haven't heard from them and have symptoms you're concerned about, contact your care team or seek care."
-                        : "This value falls outside the typical reference range shown above. That doesn't always mean something is wrong — if you have questions about what it means for you, contact your care team."}
+                        : "This value falls outside the typical reference range. That doesn't always mean something is wrong — if you have questions about what it means for you, contact your care team."}
                     </div>
                   )}
                 </>

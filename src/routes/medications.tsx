@@ -22,6 +22,7 @@ import {
   dedupeMedications,
   type FhirMedicationRequest,
 } from "@/lib/fhir-live";
+import { formatDay } from "@/lib/utils";
 
 export const Route = createFileRoute("/medications")({
   head: () => ({ meta: [{ title: "Medications — My SPEHR Link" }] }),
@@ -80,7 +81,7 @@ function MedRow({ m }: { m: FhirMedicationRequest }) {
           {dose && <Detail label="Dosage" value={dose} />}
           {m.requester?.display && <Detail label="Prescriber" value={m.requester.display} />}
           {m.authoredOn && (
-            <Detail label="Prescribed" value={new Date(m.authoredOn).toLocaleDateString()} />
+            <Detail label="Prescribed" value={formatDay(m.authoredOn)} />
           )}
           {m.status && <Detail label="Status" value={m.status.replace(/-/g, " ")} />}
         </dl>

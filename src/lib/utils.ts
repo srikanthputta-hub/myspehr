@@ -29,3 +29,11 @@ export function formatCurrency(value: number, currency = "USD"): string {
     })}`;
   }
 }
+
+/** "Mar 14, 1981". A date with no time is read as that calendar day, so it
+ * does not show one day early west of Greenwich. */
+export function formatDay(iso: string): string {
+  const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso}T00:00:00` : iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
