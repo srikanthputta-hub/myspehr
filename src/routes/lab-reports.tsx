@@ -319,8 +319,8 @@ function LabReportsPage() {
       )}
 
       <Dialog open={!!selected} onOpenChange={(o) => !o && setSelected(null)}>
-        <DialogContent className="max-h-[85dvh] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-2xl">
-          <DialogHeader className="px-5 sm:pl-0">
+        <DialogContent className="max-w-md">
+          <DialogHeader className="px-6 sm:pl-0">
             <DialogTitle className="break-words leading-snug">{conceptText(selected?.code) || "Lab Result"}</DialogTitle>
             <DialogDescription>Result details</DialogDescription>
           </DialogHeader>
