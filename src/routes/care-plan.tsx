@@ -81,11 +81,12 @@ function sectionLines(s: FhirCompositionSection | null): string[] {
 /** SPEHR writes one section, "Diet: … Activity: …": give each card its part. */
 function splitDietActivity(lines: string[]): { diet: string[]; activity: string[] } | null {
   const text = lines.join(" ");
-  if (!/^(diet|activity):/i.test(text)) return null;
+  if (!/^(Diet|Activity):/.test(text)) return null;
   const part = (re: RegExp) => [re.exec(text)?.[1]?.trim() ?? ""].filter(Boolean);
   return {
-    diet: part(/^diet:\s*(.*?)(?=\s*\bactivity:|$)/i),
-    activity: part(/\bactivity:\s*(.*)$/i),
+    // Capital A only: the diet text may itself say "physical activity: …".
+    diet: part(/^Diet:\s*(.*?)(?=\s*\bActivity:|$)/),
+    activity: part(/\bActivity:\s*(.*)$/),
   };
 }
 

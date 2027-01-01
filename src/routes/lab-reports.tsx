@@ -136,6 +136,11 @@ function labSeverity(o: FhirObservation): LabSeverity | null {
   const flag = labFlag(o);
   if (!hasNumericRange(o)) return flag?.severity ?? null;
   const byRange = rangeSeverity(o);
+  // A range written as text can hide its exact limit (A1c 5.7 against "<5.7"),
+  // so there an in-range number does not overrule the lab's flag.
+  const range = o.referenceRange?.[0];
+  const textOnly = range?.low?.value === undefined && range?.high?.value === undefined;
+  if (!byRange && textOnly) return flag?.severity ?? null;
   if (!byRange || !flag?.severity) return byRange;
   if (flag.severity === "critical") return "critical";
   return flag.direction && flag.direction !== labDirection(o) ? byRange : flag.severity;
@@ -144,7 +149,7 @@ function labSeverity(o: FhirObservation): LabSeverity | null {
 /** Which side of the range an out-of-range result is on, when known. */
 function labDirection(o: FhirObservation): "High" | "Low" | null {
   if (!hasNumericRange(o)) return labFlag(o)?.direction ?? null;
-  if (!rangeSeverity(o)) return null;
+  if (!rangeSeverity(o)) return labSeverity(o) ? (labFlag(o)?.direction ?? null) : null;
   const lo = numericRange(o)?.lo;
   return lo !== undefined && o.valueQuantity!.value! < lo ? "Low" : "High";
 }

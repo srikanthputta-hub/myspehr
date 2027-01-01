@@ -56,7 +56,8 @@ function dedupeConditions(raw: FhirCondition[]): FhirCondition[] {
   const byKey = new Map<string, FhirCondition>();
   for (const c of raw) {
     const name = conceptText(c.code).trim().toLowerCase();
-    const key = name ? `${name}|${isActiveCondition(c)}` : c.id;
+    const site = (c.bodySite ?? []).map((b) => conceptText(b)).join(",").toLowerCase();
+    const key = name ? `${name}|${site}|${isActiveCondition(c)}` : c.id;
     const kept = byKey.get(key);
     byKey.set(key, kept ? { ...c, ...kept } : c);
   }

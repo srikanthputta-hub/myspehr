@@ -533,8 +533,17 @@ export function dedupeMedications(list: FhirMedicationRequest[]): FhirMedication
         (o.status ?? "").toLowerCase() === (m.status ?? "").toLowerCase() &&
         (extendsSig(sig(o), sig(m)) || extendsSig(sig(m), sig(o))),
     );
-    if (same < 0) out.push(m);
-    else if (sig(m).length > sig(out[same]).length) out[same] = m;
+    if (same < 0) {
+      out.push(m);
+      continue;
+    }
+    const kept = out[same];
+    const [full, other] = sig(m).length > sig(kept).length ? [m, kept] : [kept, m];
+    out[same] = {
+      ...full,
+      authoredOn: full.authoredOn ?? other.authoredOn,
+      requester: full.requester ?? other.requester,
+    };
   }
   return out;
 }
