@@ -13,6 +13,7 @@ import {
   LogOut,
 } from "lucide-react";
 import { useActiveMrn } from "@/features/_shared/use-active-mrn";
+import { useResolvedPatient } from "@/lib/patient-session";
 import { useFhirPatient, fhirName } from "@/lib/fhir-live";
 import { useFhirSync } from "@/lib/use-fhir-sync";
 import { patientStore } from "@/lib/patient-store";
@@ -52,6 +53,7 @@ const TILES: Array<{
 function DashboardPage() {
   const navigate = useNavigate();
   const mrn = useActiveMrn();
+  const { ready } = useResolvedPatient();
   const patientQ = useFhirPatient(mrn);
   const sync = useFhirSync();
 
@@ -60,7 +62,10 @@ function DashboardPage() {
   }, [mrn, sync]);
 
   const { first: firstName } = fhirName(patientQ.data ?? null);
-  const nameReady = !patientQ.isLoading && !!firstName;
+  // Once a read has failed, greet without the name rather than keep the
+  // placeholder up; the retries and the next refresh still fill it in.
+  const nameLoading =
+    !ready || (patientQ.isLoading && !patientQ.isFetched && patientQ.failureCount === 0);
   // Masked — the dashboard header is the first thing a screenshot/shoulder
   // surf would catch, and the full MRN is otherwise trivially enumerable
   // (see QA finding C5).
@@ -74,20 +79,22 @@ function DashboardPage() {
   return (
     <main className="pb-6">
       <header
-        className="px-6 pt-12 pb-8 text-primary-foreground"
+        className="px-6 pt-8 pb-6 sm:pt-12 sm:pb-8 text-primary-foreground"
         style={{ background: "var(--gradient-hero)" }}
       >
         <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] uppercase tracking-[0.18em] text-white/60">{mrnLabel}</p>
+            <p className="text-[11px] uppercase tracking-[0.18em] text-white/70">{mrnLabel}</p>
             <div className="mt-1 flex items-center gap-2">
-              <Link to="/profile" aria-label="Open profile" className="shrink-0">
+              <Link to="/profile" aria-label="Open profile" className="shrink-0 -m-2 p-2">
                 <UserCircle2 className="w-7 h-7 text-white" />
               </Link>
-              {nameReady ? (
-                <h1 className="text-2xl font-semibold text-white truncate">Hi, {firstName}</h1>
+              {nameLoading ? (
+                <Skeleton className="h-8 w-40 bg-white/15" />
               ) : (
-                <Skeleton className="h-7 w-40 bg-white/15" />
+                <h1 className="min-w-0 break-words text-2xl font-semibold text-white">
+                  {firstName ? `Hi, ${firstName}` : "Hi there"}
+                </h1>
               )}
             </div>
           </div>
@@ -100,7 +107,7 @@ function DashboardPage() {
       </header>
 
       <section className="px-6 mt-6">
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 auto-rows-fr gap-3">
           {TILES.map(({ to, label, icon: Icon }) => (
             <Link
               key={to}

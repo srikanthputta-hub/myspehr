@@ -1,16 +1,25 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, Outlet, useChildMatches } from "@tanstack/react-router";
 import { MessageSquare, ChevronRight, UserRound, Building2 } from "lucide-react";
-import { DetailPageShell, CardShell, sectionColors } from "@/components/spehr-ui";
+import { DetailPageShell, CardShell, LoadError, sectionColors } from "@/components/spehr-ui";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useProviders } from "@/features/providers";
 
 export const Route = createFileRoute("/messages")({
   head: () => ({ meta: [{ title: "Messages — My SPEHR Link" }] }),
-  component: MessagesPage,
+  component: MessagesRoute,
 });
 
+// The conversation is a child route of this list, so it only appears if this
+// component makes room for it.
+function MessagesRoute() {
+  const inConversation = useChildMatches({ select: (m) => m.length > 0 });
+  return inConversation ? <Outlet /> : <MessagesPage />;
+}
+
 function MessagesPage() {
-  const { providers, loading } = useProviders();
+  const { providers, loading, failed, isFetching, refresh } = useProviders();
+  // The support desk is always offered, so on its own it doesn't mean the care team has loaded.
+  const onlyDesk = providers.every((p) => p.isFallback);
 
   return (
     <DetailPageShell
@@ -19,7 +28,7 @@ function MessagesPage() {
       icon={MessageSquare}
       color={sectionColors.records}
     >
-      {loading && providers.length === 0 ? (
+      {loading && onlyDesk ? (
         <div className="space-y-2">
           {[0, 1, 2].map((i) => (
             <Skeleton key={i} className="h-20 w-full rounded-2xl" />
@@ -33,6 +42,13 @@ function MessagesPage() {
         </CardShell>
       ) : (
         <div className="space-y-3">
+          {failed && (
+            <LoadError
+              what={onlyDesk ? "your care team" : "everyone on your care team"}
+              onRetry={refresh}
+              retrying={isFetching}
+            />
+          )}
           {providers.map((p) => (
             <Link
               key={p.id}
@@ -55,10 +71,10 @@ function MessagesPage() {
                   )}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-[15px] font-semibold text-foreground truncate">
+                  <p className="text-[15px] font-semibold leading-snug text-foreground break-words">
                     {p.name}
                   </p>
-                  <p className="text-xs text-muted-foreground truncate">
+                  <p className="mt-0.5 text-xs text-muted-foreground break-words">
                     {p.role}
                     {p.organization && !p.isFallback ? ` · ${p.organization}` : ""}
                   </p>

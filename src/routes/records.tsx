@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { FileText, Activity, AlertTriangle } from "lucide-react";
-import { DetailPageShell, StatusBadge, sectionColors } from "@/components/spehr-ui";
+import { DetailPageShell, LoadError, StatusBadge, sectionColors } from "@/components/spehr-ui";
 import { LiveMeta } from "@/components/live-meta";
 import {
   Accordion,
@@ -18,6 +18,7 @@ import {
   type FhirCondition,
   type FhirAllergyIntolerance,
 } from "@/lib/fhir-live";
+import { formatDay } from "@/lib/utils";
 
 export const Route = createFileRoute("/records")({
   head: () => ({ meta: [{ title: "Records — My SPEHR Link" }] }),
@@ -33,19 +34,39 @@ const SEVERITY_COLOR: Record<string, string> = {
 function Detail({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-3">
-      <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">{label}</dt>
-      <dd className="text-foreground text-right">{value}</dd>
+      <dt className="shrink-0 text-[11px] leading-5 uppercase tracking-wider text-muted-foreground">
+        {label}
+      </dt>
+      <dd className="min-w-0 break-words text-foreground text-right">{value}</dd>
     </div>
   );
 }
 
+/** SPEHR sends the status only as a code ("active"), with no display text. */
 function conditionStatus(c: FhirCondition): string {
-  return conceptText(c.clinicalStatus) || "";
+  return conceptText(c.clinicalStatus) || c.clinicalStatus?.coding?.[0]?.code || "";
+}
+
+function isActiveCondition(c: FhirCondition): boolean {
+  return ["active", "recurrence", "relapse"].includes(conditionStatus(c).toLowerCase());
+}
+
+/** SPEHR files the same condition at admission and again in its live feed. */
+function dedupeConditions(raw: FhirCondition[]): FhirCondition[] {
+  const byKey = new Map<string, FhirCondition>();
+  for (const c of raw) {
+    const name = conceptText(c.code).trim().toLowerCase();
+    const site = (c.bodySite ?? []).map((b) => conceptText(b)).join(",").toLowerCase();
+    const key = name ? `${name}|${site}|${isActiveCondition(c)}` : c.id;
+    const kept = byKey.get(key);
+    byKey.set(key, kept ? { ...c, ...kept } : c);
+  }
+  return Array.from(byKey.values());
 }
 
 function ConditionRow({ c }: { c: FhirCondition }) {
   const status = conditionStatus(c).toLowerCase();
-  const active = status === "active";
+  const active = isActiveCondition(c);
   const color = active ? sectionColors.records : "oklch(0.65 0.04 240)";
   const title = conceptText(c.code) || "Condition";
   return (
@@ -54,7 +75,7 @@ function ConditionRow({ c }: { c: FhirCondition }) {
       className="border-white/[0.06] rounded-2xl overflow-hidden mb-2 last:mb-0"
       style={{ background: "var(--gradient-card)" }}
     >
-      <AccordionTrigger className="px-4 py-3 hover:no-underline">
+      <AccordionTrigger className="min-w-0 gap-2 px-4 py-3 hover:no-underline">
         <div className="flex items-center gap-3 flex-1 min-w-0 text-left">
           <div
             className="w-8 h-8 rounded-lg shrink-0 grid place-items-center"
@@ -62,14 +83,14 @@ function ConditionRow({ c }: { c: FhirCondition }) {
           >
             <Activity className="w-4 h-4" style={{ color }} />
           </div>
-          {/* flex-1 min-w-0 required for `truncate` to clamp instead of
-              hard-clipping at narrow widths — see medications.tsx (H17). */}
-          <span className="flex-1 min-w-0 truncate text-sm font-medium">{title}</span>
-          {status && (
-            <span className="ml-auto mr-2 shrink-0">
-              <StatusBadge label={status} color={color} />
+          {/* The full name wraps; the badge drops under it when the longest
+              word leaves no room beside it. */}
+          <div className="flex-1 min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="flex-1 basis-28 min-w-min max-w-full break-words text-sm font-medium leading-snug">
+              {title}
             </span>
-          )}
+            {status && <StatusBadge label={status} color={color} />}
+          </div>
         </div>
       </AccordionTrigger>
       <AccordionContent className="px-4 pb-4">
@@ -81,7 +102,7 @@ function ConditionRow({ c }: { c: FhirCondition }) {
             <Detail label="Body site" value={conceptListText(c.bodySite)} />
           )}
           {c.onsetDateTime && (
-            <Detail label="Onset" value={new Date(c.onsetDateTime).toLocaleDateString()} />
+            <Detail label="Onset" value={formatDay(c.onsetDateTime)} />
           )}
           {c.note?.[0]?.text && (
             <div className="pt-2">
@@ -142,6 +163,8 @@ function dedupeAllergiesBySubstance(raw: FhirAllergyIntolerance[]): FhirAllergyI
 
 function AllergyItem({ a }: { a: FhirAllergyIntolerance }) {
   const sev = (a.criticality ?? "").toLowerCase();
+  // FHIR also allows "unable-to-assess" here.
+  const criticality = sev.replace(/-/g, " ");
   const color = SEVERITY_COLOR[sev] ?? sectionColors.allergies;
   const substance = conceptText(a.code) || "Allergy";
   const reaction =
@@ -152,7 +175,7 @@ function AllergyItem({ a }: { a: FhirAllergyIntolerance }) {
       className="border-white/[0.06] rounded-2xl overflow-hidden mb-2 last:mb-0"
       style={{ background: "var(--gradient-card)" }}
     >
-      <AccordionTrigger className="px-4 py-3 hover:no-underline">
+      <AccordionTrigger className="min-w-0 gap-2 px-4 py-3 hover:no-underline">
         <div className="flex items-center gap-3 flex-1 min-w-0 text-left">
           <div
             className="w-8 h-8 rounded-lg shrink-0 grid place-items-center"
@@ -162,20 +185,18 @@ function AllergyItem({ a }: { a: FhirAllergyIntolerance }) {
           >
             <AlertTriangle className="w-4 h-4" style={{ color: sectionColors.allergies }} />
           </div>
-          {/* flex-1 min-w-0 required for `truncate` to clamp instead of
-              hard-clipping at narrow widths — see medications.tsx (H17). */}
-          <span className="flex-1 min-w-0 truncate text-sm font-medium">{substance}</span>
-          {a.criticality && (
-            <span className="ml-auto mr-2 shrink-0">
-              <StatusBadge label={a.criticality} color={color} />
+          <div className="flex-1 min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="flex-1 basis-28 min-w-min max-w-full break-words text-sm font-medium leading-snug">
+              {substance}
             </span>
-          )}
+            {criticality && <StatusBadge label={criticality} color={color} />}
+          </div>
         </div>
       </AccordionTrigger>
       <AccordionContent className="px-4 pb-4">
         <dl className="space-y-1.5 text-sm">
           {reaction && <Detail label="Reaction" value={reaction} />}
-          {a.criticality && <Detail label="Severity" value={a.criticality} />}
+          {criticality && <Detail label="Severity" value={criticality} />}
         </dl>
       </AccordionContent>
     </AccordionItem>
@@ -204,7 +225,7 @@ function Group({
       className="border-white/[0.06] rounded-2xl overflow-hidden"
       style={{ background: "var(--gradient-card)" }}
     >
-      <AccordionTrigger className="px-5 py-4 hover:no-underline">
+      <AccordionTrigger className="min-w-0 gap-2 px-5 py-4 hover:no-underline">
         <div className="flex items-center gap-3 flex-1 min-w-0 text-left">
           <div
             className="w-9 h-9 rounded-lg shrink-0 grid place-items-center"
@@ -212,8 +233,8 @@ function Group({
           >
             <Icon className="w-[18px] h-[18px]" style={{ color }} />
           </div>
-          <span className="font-semibold text-[15px]">{title}</span>
-          <span className="ml-auto mr-2 text-xs text-muted-foreground shrink-0">{count}</span>
+          <span className="min-w-0 font-semibold text-[15px]">{title}</span>
+          <span className="ml-auto text-xs text-muted-foreground shrink-0">{count}</span>
         </div>
       </AccordionTrigger>
       <AccordionContent className="px-3 pb-3">
@@ -230,15 +251,20 @@ function RecordsPage() {
   const cq = useFhirConditions(mrn);
   const aq = useFhirAllergies(mrn);
 
-  const conditions = cq.data ?? [];
+  const conditions = dedupeConditions(cq.data ?? []);
   const allergies = dedupeAllergiesBySubstance(aq.data ?? []);
 
-  const active = conditions.filter((c) => conditionStatus(c).toLowerCase() === "active");
-  const resolved = conditions.filter((c) => conditionStatus(c).toLowerCase() !== "active");
+  const active = conditions.filter(isActiveCondition);
+  const resolved = conditions.filter((c) => !isActiveCondition(c));
 
-  const loading = cq.isLoading || aq.isLoading;
-  const updatedAt = Math.max(cq.dataUpdatedAt ?? 0, aq.dataUpdatedAt ?? 0) || null;
+  const conditionsFailed = cq.failed;
+  const allergiesFailed = aq.failed;
+  // Two lists on one page: the time shown is the older of the two.
+  const updatedTimes = [cq.dataUpdatedAt, aq.dataUpdatedAt].filter(Boolean);
+  const firstLoad = [cq, aq].some((q) => q.data === undefined && !q.failed);
+  const updatedAt = updatedTimes.length && !firstLoad ? Math.min(...updatedTimes) : null;
   const isFetching = cq.isFetching || aq.isFetching;
+  const refresh = () => Promise.all([cq.refresh(), aq.refresh()]);
 
   return (
     <DetailPageShell
@@ -249,23 +275,28 @@ function RecordsPage() {
     >
       <LiveMeta
         updatedAt={updatedAt}
-        onRefresh={() => Promise.all([cq.refresh(), aq.refresh()])}
+        onRefresh={refresh}
         isFetching={isFetching}
+        failed={conditionsFailed || allergiesFailed}
       />
-      {loading ? (
+      {!cq.data && !aq.data && conditionsFailed && allergiesFailed ? (
+        <LoadError what="your health records" onRetry={refresh} retrying={isFetching} />
+      ) : !cq.data && !aq.data ? (
         <div className="space-y-3">
           {[0, 1, 2].map((i) => (
             <Skeleton key={i} className="h-16 w-full rounded-2xl" />
           ))}
         </div>
-      ) : cq.error || aq.error ? (
-        <p className="text-sm text-destructive">
-          Could not load records: {(cq.error ?? aq.error)?.message}
-        </p>
-      ) : conditions.length === 0 && allergies.length === 0 ? (
+      ) : cq.data && aq.data && conditions.length === 0 && allergies.length === 0 ? (
         <p className="text-sm text-muted-foreground">No records on file yet.</p>
       ) : (
         <Accordion type="multiple" defaultValue={["active", "allergies"]} className="space-y-3">
+          {!cq.data &&
+            (conditionsFailed ? (
+              <LoadError what="your conditions" onRetry={cq.refresh} retrying={cq.isFetching} />
+            ) : (
+              <Skeleton className="h-16 w-full rounded-2xl" />
+            ))}
           <Group
             id="active"
             icon={Activity}
@@ -299,6 +330,12 @@ function RecordsPage() {
               <AllergyItem key={a.id} a={a} />
             ))}
           </Group>
+          {!aq.data &&
+            (allergiesFailed ? (
+              <LoadError what="your allergies" onRetry={aq.refresh} retrying={aq.isFetching} />
+            ) : (
+              <Skeleton className="h-16 w-full rounded-2xl" />
+            ))}
         </Accordion>
       )}
     </DetailPageShell>

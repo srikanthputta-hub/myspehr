@@ -1,7 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { CalendarDays, Plus, Stethoscope, MapPin, X, Loader2, FileText, RefreshCw } from "lucide-react";
-import { DetailPageShell, sectionColors } from "@/components/spehr-ui";
+import { CardShell, DetailPageShell, LoadError, sectionColors } from "@/components/spehr-ui";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   useAppointments,
   createAppointment,
@@ -77,8 +78,14 @@ function statusBadge(status: string): BadgeTone {
       bg: "bg-rose-400/10",
       fg: "text-rose-300",
     };
+  const plain = status.replace(/-/g, " ");
   return {
-    label: status,
+    label:
+      s === "fulfilled" || s === "completed"
+        ? "Completed"
+        : s === "arrived" || s === "checked-in"
+          ? "Checked in"
+          : plain,
     ring: "ring-slate-400/30",
     bg: "bg-slate-400/10",
     fg: "text-slate-300",
@@ -89,7 +96,7 @@ function StatusPill({ status }: { status: string }) {
   const t = statusBadge(status);
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-2 py-[3px] text-[10px] font-bold uppercase tracking-wider ring-1 ${t.bg} ${t.fg} ${t.ring}`}
+      className={`inline-flex items-center gap-1.5 rounded-full px-2 py-[3px] text-[11px] leading-4 font-bold uppercase tracking-wide ring-1 ${t.bg} ${t.fg} ${t.ring}`}
     >
       {t.dot && (
         <span className="relative flex h-1.5 w-1.5">
@@ -125,13 +132,24 @@ function fmtTime(iso: string) {
  * CLOSED_APPT_STATUSES) — mirrored here so a patient can't "cancel" an
  * appointment that's already finished or already cancelled. */
 const CLOSED_STATUSES = new Set(["fulfilled", "completed", "cancelled", "noshow"]);
+/* Listed under "Past and cancelled" whatever their date. */
+const OVER_STATUSES = new Set([...CLOSED_STATUSES, "canceled", "entered-in-error"]);
 
 function AppointmentsPage() {
-  const { mrn, appointments, loading, refresh } = useAppointments();
+  const { mrn, appointments, loading, failed, isFetching, refresh } = useAppointments();
   const { followUp } = useDerivedFollowUp(mrn);
   const { patient } = useDemographics();
   const directory = useSpehrDirectory();
   const [cancelingId, setCancelingId] = useState<string | null>(null);
+
+  // Soonest first, then everything that is over, latest first. Visits stay
+  // under "upcoming" all day, in the same time zone as the dates shown (UTC).
+  const today = new Date().toISOString().slice(0, 10);
+  const isUpcoming = (a: (typeof appointments)[number]) =>
+    !OVER_STATUSES.has(a.status?.toLowerCase() ?? "") &&
+    new Date(a.scheduled_for).getTime() >= Date.parse(today);
+  const upcoming = appointments.filter(isUpcoming);
+  const past = appointments.filter((a) => !isUpcoming(a)).reverse();
 
   const patientFullName = useMemo(() => {
     const parts = [patient?.first_name, patient?.last_name].filter(Boolean) as string[];
@@ -172,7 +190,7 @@ function AppointmentsPage() {
       return;
     }
     const confirmed = window.confirm(
-      "Cancel this appointment? This can't be undone from here — you'll need to request a new one if you change your mind.",
+      "Cancel this appointment? This can't be undone from here — you'll need to request a new one if you change your mind.\n\nTap OK to cancel the visit.",
     );
     if (!confirmed) return;
 
@@ -247,8 +265,9 @@ function AppointmentsPage() {
       toast.success("Appointment cancelled");
       await refresh();
     } catch (e) {
-      toast.error("Could not cancel", {
-        description: e instanceof Error ? e.message : undefined,
+      console.error("[appointments] cancel failed", e);
+      toast.error("We couldn't confirm the cancellation", {
+        description: "This visit may still be booked. Check your connection and try again.",
       });
     } finally {
       setCancelingId(null);
@@ -351,13 +370,81 @@ function AppointmentsPage() {
       setOpen(false);
       setForm({ reason: "", provider: "", location: "", scheduled_for: "", notes: "" });
     } catch (e) {
-      toast.error("Could not request appointment", {
-        description: e instanceof Error ? e.message : undefined,
+      console.error("[appointments] request failed", e);
+      toast.error("We couldn't confirm your request", {
+        description: "Check your appointments before you send it again.",
       });
     } finally {
       setBusy(false);
     }
   };
+
+  const visitCard = (a: (typeof appointments)[number]) => (
+    <CardShell
+      key={a.id}
+      icon={CalendarDays}
+      color={TEAL}
+      title={
+        a.reason ??
+        a.description ??
+        a.appointment_type ??
+        (a.provider ? `Visit with ${a.provider}` : "Appointment")
+      }
+    >
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusPill status={a.status} />
+          {a.isRecall && (
+            <span className="inline-flex items-center rounded-full px-2 py-[3px] text-[11px] leading-4 font-bold uppercase tracking-wide ring-1 ring-sky-400/40 bg-sky-400/10 text-sky-300">
+              Hospital recall
+            </span>
+          )}
+        </div>
+        <p className="font-mono text-xs text-foreground/90">
+          {fmtDate(a.scheduled_for)}
+          <span className="text-muted-foreground"> · </span>
+          {fmtTime(a.scheduled_for)}
+        </p>
+        <p className="flex items-start gap-1.5 text-xs text-slate-400">
+          <Stethoscope className="mt-0.5 w-3 h-3 shrink-0" />
+          <span className="min-w-0 break-words">Provider: {a.provider ?? "Pending assignment"}</span>
+        </p>
+        {a.location && (
+          <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+            <MapPin className="mt-0.5 w-3 h-3 shrink-0" />
+            <span className="min-w-0 break-words">{a.location}</span>
+          </p>
+        )}
+        {a.notes && <p className="text-xs text-muted-foreground break-words">{a.notes}</p>}
+        {/* QA L22: a "Confirm appointment" action used to show here for a
+            status "proposed" appointment too, letting a patient appear to
+            self-confirm their own request. In this app "proposed" always
+            means the PATIENT requested it and the CLINIC still needs to
+            accept it (see onCreate above) — the patient's only appropriate
+            action while that's pending is to cancel/withdraw the request,
+            never to "confirm" it themselves. */}
+        {!CLOSED_STATUSES.has(a.status?.toLowerCase() ?? "") && a.fhir_id && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="-ml-3 -mb-2 h-11 gap-1.5 text-rose-300 hover:text-rose-200 hover:bg-rose-400/10"
+            disabled={cancelingId === a.id}
+            onClick={() => void cancelAppointment(a)}
+          >
+            {cancelingId === a.id ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" /> Cancelling…
+              </>
+            ) : (
+              <>
+                <X className="w-3.5 h-3.5" /> Cancel
+              </>
+            )}
+          </Button>
+        )}
+      </div>
+    </CardShell>
+  );
 
   return (
     <DetailPageShell
@@ -370,7 +457,7 @@ function AppointmentsPage() {
         <Button
           onClick={() => setOpen(true)}
           size="sm"
-          className="gap-2 border-0 text-white hover:brightness-110"
+          className="h-11 gap-2 border-0 text-white hover:brightness-110"
           style={{ backgroundColor: TEAL }}
         >
           <Plus className="w-4 h-4" /> Book appointment
@@ -378,170 +465,97 @@ function AppointmentsPage() {
       </div>
 
       {loading && appointments.length === 0 ? (
-        <p className="text-[12px] text-muted-foreground">Loading…</p>
+        <div className="space-y-3">
+          {[0, 1].map((i) => (
+            <Skeleton key={i} className="h-28 w-full rounded-2xl" />
+          ))}
+        </div>
+      ) : failed && appointments.length === 0 ? (
+        <LoadError what="your appointments" onRetry={refresh} retrying={isFetching} />
       ) : appointments.length === 0 ? (
         followUp ? (
-          <article
-            className="rounded-xl border border-white/[0.07] bg-card overflow-hidden"
-            style={{ boxShadow: "var(--shadow-soft)" }}
+          <CardShell
+            icon={CalendarDays}
+            color={TEAL}
+            title={
+              followUp.providerName
+                ? `Follow-up with ${followUp.providerName}`
+                : "Primary care follow-up"
+            }
           >
-            <div className="flex items-center gap-2.5 px-3.5 py-2.5 border-b border-white/[0.05]">
-              <div
-                className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
-                style={{ backgroundColor: `color-mix(in oklab, ${TEAL} 14%, transparent)` }}
-              >
-                <CalendarDays className="w-4 h-4" style={{ color: TEAL }} />
-              </div>
-              <h3 className="flex-1 min-w-0 truncate text-[12.5px] font-semibold text-foreground">
-                {followUp.providerName ? `Follow-up with ${followUp.providerName}` : "Primary care follow-up"}
-              </h3>
+            <div className="space-y-2">
               <StatusPill status="proposed" />
-            </div>
-            <div className="px-3.5 py-3 space-y-1.5">
-              <p className="font-mono text-[11.5px] text-foreground/90">
-                By {fmtDate(followUp.dueByIso)}
-              </p>
-              <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                <FileText className="w-3 h-3" />
+              <p className="font-mono text-xs text-foreground/90">By {fmtDate(followUp.dueByIso)}</p>
+              <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                <FileText className="mt-0.5 w-3 h-3 shrink-0" />
                 From discharge summary · not yet scheduled
               </p>
-              <div className="pt-2">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="gap-1.5"
-                  onClick={() => {
-                    const localIso = followUp.dueByIso.slice(0, 16);
-                    const match = followUp.providerName
-                      ? directory.providers.find(
-                          (p) => p.name.toLowerCase() === followUp.providerName!.toLowerCase(),
-                        )
-                      : undefined;
-                    setForm({
-                      reason: followUp.providerName
-                        ? `Follow-up with ${followUp.providerName}`
-                        : "Primary care follow-up",
-                      provider: match?.name ?? "",
-                      location: match?.facility ?? "",
-                      scheduled_for: localIso,
-                      notes: followUp.note,
-                    });
-                    setOpen(true);
-                  }}
-                >
-                  <Plus className="w-3.5 h-3.5" /> Request this appointment
-                </Button>
-              </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="-ml-3 -mb-2 h-11 gap-1.5"
+                onClick={() => {
+                  const localIso = followUp.dueByIso.slice(0, 16);
+                  const match = followUp.providerName
+                    ? directory.providers.find(
+                        (p) => p.name.toLowerCase() === followUp.providerName!.toLowerCase(),
+                      )
+                    : undefined;
+                  setForm({
+                    reason: followUp.providerName
+                      ? `Follow-up with ${followUp.providerName}`
+                      : "Primary care follow-up",
+                    provider: match?.name ?? "",
+                    location: match?.facility ?? "",
+                    scheduled_for: localIso,
+                    notes: followUp.note,
+                  });
+                  setOpen(true);
+                }}
+              >
+                <Plus className="w-3.5 h-3.5" /> Request this appointment
+              </Button>
             </div>
-          </article>
+          </CardShell>
         ) : (
-          <p className="text-[12px] text-muted-foreground">
-            No upcoming or pending appointments yet.
-          </p>
+          <p className="text-sm text-muted-foreground">No upcoming or pending appointments yet.</p>
         )
       ) : (
-        <div className="space-y-2.5">
-          {appointments.map((a) => {
-            const title =
-              a.reason ??
-              a.description ??
-              a.appointment_type ??
-              (a.provider ? `Visit with ${a.provider}` : "Appointment");
-            return (
-              <article
-                key={a.id}
-                className="rounded-xl border border-white/[0.07] bg-card overflow-hidden"
-                style={{ boxShadow: "var(--shadow-soft)" }}
-              >
-                {/* Header bar */}
-                <div className="flex items-center gap-2.5 px-3.5 py-2.5 border-b border-white/[0.05]">
-                  <div
-                    className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
-                    style={{
-                      backgroundColor: `color-mix(in oklab, ${TEAL} 14%, transparent)`,
-                    }}
-                  >
-                    <CalendarDays className="w-4 h-4" style={{ color: TEAL }} />
-                  </div>
-                  <h3 className="flex-1 min-w-0 truncate text-[12.5px] font-semibold text-foreground">
-                    {title}
-                  </h3>
-                  {a.isRecall && (
-                    <span className="inline-flex items-center rounded-full px-2 py-[3px] text-[10px] font-bold uppercase tracking-wider ring-1 ring-sky-400/40 bg-sky-400/10 text-sky-300">
-                      Hospital recall
-                    </span>
-                  )}
-                  <StatusPill status={a.status} />
-                </div>
-
-                {/* Body */}
-                <div className="px-3.5 py-3 space-y-1.5">
-                  <p className="font-mono text-[11.5px] text-foreground/90">
-                    {fmtDate(a.scheduled_for)}
-                    <span className="text-muted-foreground"> · </span>
-                    {fmtTime(a.scheduled_for)}
-                  </p>
-                  <p className="flex items-center gap-1.5 text-[11.5px] text-slate-400">
-                    <Stethoscope className="w-3 h-3" />
-                    <span>Provider: {a.provider ?? "Pending assignment"}</span>
-                  </p>
-                  {a.location && (
-                    <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                      <MapPin className="w-3 h-3" />
-                      {a.location}
-                    </p>
-                  )}
-                  {a.notes && (
-                    <p className="text-[11px] text-muted-foreground pt-1">{a.notes}</p>
-                  )}
-                  {/* QA L22: a "Confirm appointment" action used to show here for a
-                      status "proposed" appointment too, letting a patient appear to
-                      self-confirm their own request. In this app "proposed" always
-                      means the PATIENT requested it and the CLINIC still needs to
-                      accept it (see onCreate below) — the patient's only appropriate
-                      action while that's pending is to cancel/withdraw the request,
-                      never to "confirm" it themselves. */}
-                  {!CLOSED_STATUSES.has(a.status?.toLowerCase() ?? "") && a.fhir_id && (
-                    <div className="pt-2 flex items-center gap-2">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="gap-1.5 text-rose-300 hover:text-rose-200 hover:bg-rose-400/10"
-                        disabled={cancelingId === a.id}
-                        onClick={() => void cancelAppointment(a)}
-                      >
-                        {cancelingId === a.id ? (
-                          <>
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" /> Cancelling…
-                          </>
-                        ) : (
-                          <>
-                            <X className="w-3.5 h-3.5" /> Cancel
-                          </>
-                        )}
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              </article>
-            );
-          })}
+        <div className="space-y-3">
+          {failed && (
+            <LoadError
+              what="all of your appointments"
+              onRetry={refresh}
+              retrying={isFetching}
+            />
+          )}
+          {upcoming.map(visitCard)}
+          {upcoming.length === 0 && loading && <Skeleton className="h-32 w-full rounded-2xl" />}
+          {upcoming.length === 0 && !failed && !loading && (
+            <p className="text-sm text-muted-foreground">No upcoming or pending appointments.</p>
+          )}
+          {past.length > 0 && (
+            <h2 className="px-1 pt-3 text-sm font-semibold text-muted-foreground">
+              Past and cancelled
+            </h2>
+          )}
+          {past.map(visitCard)}
         </div>
       )}
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <div className="flex items-center gap-2.5">
+        <DialogContent className="flex max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] max-w-md flex-col overflow-y-auto rounded-2xl scroll-pb-28 [&>button]:right-1 [&>button]:top-1 [&>button]:p-3.5">
+          <DialogHeader className="text-left">
+            <div className="flex items-center gap-2.5 pr-6">
               <div
-                className="w-8 h-8 rounded-lg flex items-center justify-center"
+                className="w-8 h-8 shrink-0 rounded-lg flex items-center justify-center"
                 style={{ backgroundColor: `color-mix(in oklab, ${TEAL} 14%, transparent)` }}
               >
                 <CalendarDays className="w-4 h-4" style={{ color: TEAL }} />
               </div>
               <div>
                 <DialogTitle className="text-[15px]">Request appointment</DialogTitle>
-                <DialogDescription className="text-[11.5px]">
+                <DialogDescription className="text-xs">
                   Your clinic will confirm the time.
                 </DialogDescription>
               </div>
@@ -549,16 +563,17 @@ function AppointmentsPage() {
           </DialogHeader>
           <div className="space-y-3">
             <div>
-              <Label htmlFor="reason" className="text-[11.5px]">Reason</Label>
+              <Label htmlFor="reason" className="text-xs">Reason</Label>
               <Input
                 id="reason"
                 value={form.reason}
                 onChange={(e) => setForm({ ...form, reason: e.target.value })}
                 placeholder="e.g. Follow-up"
+                className="mt-1 h-11"
               />
             </div>
             <div>
-              <Label htmlFor="when" className="text-[11.5px]">Preferred date & time</Label>
+              <Label htmlFor="when" className="text-xs">Preferred date & time</Label>
               <Input
                 id="when"
                 type="datetime-local"
@@ -566,25 +581,26 @@ function AppointmentsPage() {
                 value={form.scheduled_for}
                 onChange={(e) => setForm({ ...form, scheduled_for: e.target.value })}
                 aria-invalid={!!dateError}
+                className="mt-1 h-11"
               />
               {dateError && (
-                <p className="mt-1 text-[11px] text-rose-300">{dateError}</p>
+                <p className="mt-1 text-xs text-rose-300">{dateError}</p>
               )}
             </div>
             <div>
-              <Label htmlFor="location" className="text-[11.5px]">Location (optional)</Label>
+              <Label htmlFor="location" className="text-xs">Location (optional)</Label>
               <Select
                 value={form.location || undefined}
                 onValueChange={(v) => setForm({ ...form, location: v, provider: "" })}
                 disabled={directory.facilities.length === 0}
               >
-                <SelectTrigger id="location">
+                <SelectTrigger id="location" className="mt-1 h-11 text-base">
                   <SelectValue
                     placeholder={
                       directory.loading
-                        ? "Loading directory…"
+                        ? "Loading hospitals…"
                         : directory.facilities.length === 0
-                          ? "Directory unavailable"
+                          ? "Hospital list unavailable"
                           : "Select a hospital"
                     }
                   />
@@ -598,27 +614,29 @@ function AppointmentsPage() {
                 </SelectContent>
               </Select>
               {!directory.loading && directory.failed && (
-                <p className="mt-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                  Couldn't reach the facility directory — you can still send this
-                  request and the clinic will assign a location.
+                <div className="mt-1 flex items-center gap-3 text-xs text-muted-foreground">
+                  <p className="flex-1">
+                    We couldn't load the hospital list. You can still send this request and the
+                    clinic will choose the location.
+                  </p>
                   <button
                     type="button"
                     onClick={directory.retry}
-                    className="inline-flex items-center gap-1 text-foreground underline underline-offset-2 hover:text-primary"
+                    className="inline-flex h-11 shrink-0 items-center gap-1 px-2 text-foreground underline underline-offset-2 hover:text-primary"
                   >
                     <RefreshCw className="w-3 h-3" /> Retry
                   </button>
-                </p>
+                </div>
               )}
             </div>
             <div>
-              <Label htmlFor="provider" className="text-[11.5px]">Provider (optional)</Label>
+              <Label htmlFor="provider" className="text-xs">Provider (optional)</Label>
               <Select
                 value={form.provider || undefined}
                 onValueChange={(v) => setForm({ ...form, provider: v })}
                 disabled={!form.location}
               >
-                <SelectTrigger id="provider">
+                <SelectTrigger id="provider" className="mt-1 h-11 text-base">
                   <SelectValue
                     placeholder={
                       !form.location ? "Select a hospital first" : "Select a provider"
@@ -635,29 +653,30 @@ function AppointmentsPage() {
                     ))}
                 </SelectContent>
               </Select>
-              <p className="mt-1 text-[11px] text-muted-foreground">
+              <p className="mt-1 text-xs text-muted-foreground">
                 Leave blank and the clinic will assign a provider when they
-                confirm the request — it won't be chosen for you silently.
+                confirm the request.
               </p>
             </div>
             <div>
-              <Label htmlFor="notes" className="text-[11.5px]">Notes</Label>
+              <Label htmlFor="notes" className="text-xs">Notes</Label>
               <Textarea
                 id="notes"
                 value={form.notes}
                 onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                className="mt-1"
               />
             </div>
           </div>
-          <DialogFooter className="flex-col items-stretch gap-1.5 sm:flex-row sm:items-center">
+          <DialogFooter className="sticky -bottom-6 z-10 -mx-6 -mb-6 flex-col items-stretch gap-1.5 border-t border-white/[0.06] bg-background px-6 py-3 sm:flex-row sm:items-center">
             <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => setOpen(false)}>
+              <Button variant="ghost" className="h-11" onClick={() => setOpen(false)}>
                 Cancel
               </Button>
               <Button
                 onClick={onCreate}
                 disabled={!canSend}
-                className="text-white hover:brightness-110"
+                className="h-11 text-white hover:brightness-110"
                 style={{ backgroundColor: TEAL }}
               >
                 {busy ? "Sending…" : "Send request"}

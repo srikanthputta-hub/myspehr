@@ -1,10 +1,19 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Outlet, useChildMatches, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Receipt, Loader2, Check, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
-import { DetailPageShell, CardShell, StatusBadge, sectionColors } from "@/components/spehr-ui";
+import {
+  DetailPageShell,
+  CardShell,
+  EmptyState,
+  LoadError,
+  StatusBadge,
+  sectionColors,
+} from "@/components/spehr-ui";
+import { LiveMeta } from "@/components/live-meta";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useActiveMrn } from "@/features/_shared/use-active-mrn";
 import {
   fhirProxy,
@@ -15,7 +24,7 @@ import { formatCurrency } from "@/lib/utils";
 
 export const Route = createFileRoute("/billing")({
   head: () => ({ meta: [{ title: "Billing — My SPEHR Link" }] }),
-  component: BillingPage,
+  component: BillingRoute,
 });
 
 const STATUS_COLOR: Record<string, string> = {
@@ -25,6 +34,14 @@ const STATUS_COLOR: Record<string, string> = {
   paid: "oklch(0.7 0.12 145)",
   cancelled: "oklch(0.65 0.04 240)",
   draft: "oklch(0.78 0.12 80)",
+};
+
+/** Billing system status words, as a patient would say them. */
+const STATUS_LABEL: Record<string, string> = {
+  issued: "Due",
+  outstanding: "Due",
+  balanced: "Paid",
+  paid: "Paid",
 };
 
 interface FhirInvoice {
@@ -46,7 +63,8 @@ interface FhirBundle<T> {
 
 function fmtDate(iso?: string) {
   if (!iso) return "";
-  const d = new Date(iso);
+  // A date with no time is read as UTC midnight, which is the day before in the Americas.
+  const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso}T00:00:00` : iso);
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
@@ -61,11 +79,31 @@ function invoiceAmount(inv: FhirInvoice) {
   return { value: v, currency };
 }
 
-function BillingPage() {
+function hasAmount(inv: FhirInvoice) {
+  return (inv.totalGross?.value ?? inv.totalNet?.value) != null;
+}
+
+function isDue(inv: FhirInvoice) {
+  return inv.status === "issued" || inv.status === "outstanding";
+}
+
+/**
+ * The list does not load behind an open invoice, but paying is held here,
+ * above both, so opening an invoice while a payment is on its way and coming
+ * back cannot send it twice.
+ */
+function BillingRoute() {
+  const payment = usePayInvoice();
+  const showingInvoice = useChildMatches().length > 0;
+  return showingInvoice ? <Outlet /> : <BillingPage payment={payment} />;
+}
+
+function usePayInvoice() {
   const mrn = useActiveMrn();
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const [payingId, setPayingId] = useState<string | null>(null);
+  // Invoices paid here that the hospital has not marked as paid yet.
+  const [sentIds, setSentIds] = useState<ReadonlySet<string>>(new Set());
   // Synchronous (ref-based) guard against double-submission: React state
   // updates from onMutate/setPayingId are not visible until the next
   // render, so a rapid double-click (or a retry fired before that render)
@@ -73,31 +111,6 @@ function BillingPage() {
   // button has a chance to visually disable. This ref blocks that
   // immediately, in the same synchronous click handler.
   const submittingInvoiceIdsRef = useRef<Set<string>>(new Set());
-
-  const invoicesQuery = useQuery({
-    queryKey: ["fhir", "invoices", mrn],
-    enabled: !!mrn,
-    staleTime: 15_000,
-    refetchOnWindowFocus: true,
-    queryFn: async () => {
-      const res = await fhirProxy<FhirBundle<FhirInvoice>>({
-        method: "GET",
-        path: "/Invoice",
-        query: { subject: `Patient/${mrn}`, _sort: "-date" },
-      });
-      if (!res.ok || !res.data) {
-        throw new Error(`Could not load invoices (status ${res.status})`);
-      }
-      return (res.data.entry ?? [])
-        .map((e) => e.resource)
-        .filter((r): r is FhirInvoice => r?.resourceType === "Invoice");
-    },
-  });
-
-  const invoices = invoicesQuery.data ?? [];
-  const outstanding = invoices
-    .filter((i) => i.status === "issued" || i.status === "outstanding")
-    .reduce((sum, i) => sum + invoiceAmount(i).value, 0);
 
   const payMutation = useMutation({
     mutationFn: async (inv: FhirInvoice) => {
@@ -135,21 +148,23 @@ function BillingPage() {
       return { id, alreadyExisted: false as const };
     },
     onMutate: (inv) => setPayingId(inv.id),
-    onSuccess: (result) => {
+    onSuccess: (result, inv) => {
+      setSentIds((ids) => new Set(ids).add(inv.id));
       if (result.alreadyExisted) {
         toast.info("Already submitted", {
           description: "A payment for this invoice was already recorded.",
         });
       } else {
         toast.success("Payment submitted", {
-          description: "It will show as settled on your billing summary shortly.",
+          description: "It will show as paid on this page shortly.",
         });
       }
       void queryClient.invalidateQueries({ queryKey: ["fhir", "invoices", mrn] });
     },
     onError: (err) => {
-      toast.error("Payment failed", {
-        description: err instanceof Error ? err.message : undefined,
+      console.error("[billing] payment failed", err);
+      toast.error("We couldn't confirm your payment", {
+        description: "Please check your connection and try again.",
       });
     },
     onSettled: (_data, _err, inv) => {
@@ -158,6 +173,44 @@ function BillingPage() {
     },
   });
 
+  return { payingId, sentIds, submittingInvoiceIdsRef, payMutation };
+}
+
+function BillingPage({ payment }: { payment: ReturnType<typeof usePayInvoice> }) {
+  const { payingId, sentIds, submittingInvoiceIdsRef, payMutation } = payment;
+  const mrn = useActiveMrn();
+  const navigate = useNavigate();
+
+  const invoicesQuery = useQuery({
+    queryKey: ["fhir", "invoices", mrn],
+    enabled: !!mrn,
+    staleTime: 15_000,
+    refetchOnWindowFocus: true,
+    queryFn: async () => {
+      const res = await fhirProxy<FhirBundle<FhirInvoice>>({
+        method: "GET",
+        path: "/Invoice",
+        query: { subject: `Patient/${mrn}`, _sort: "-date" },
+      });
+      if (!res.ok || !res.data) {
+        throw new Error(`Could not load invoices (status ${res.status})`);
+      }
+      return (res.data.entry ?? [])
+        .map((e) => e.resource)
+        .filter((r): r is FhirInvoice => r?.resourceType === "Invoice");
+    },
+  });
+
+  // Stays true while a list that never loaded is trying again.
+  const failed =
+    invoicesQuery.isError ||
+    invoicesQuery.isPaused ||
+    (!invoicesQuery.data && invoicesQuery.errorUpdateCount > 0);
+  const invoices = invoicesQuery.data ?? [];
+  const due = invoices.filter(isDue);
+  const outstanding = due.reduce((sum, i) => sum + invoiceAmount(i).value, 0);
+  const outstandingKnown = !!invoicesQuery.data && due.every(hasAmount);
+
   return (
     <DetailPageShell
       title="Billing"
@@ -165,27 +218,48 @@ function BillingPage() {
       icon={Receipt}
       color={sectionColors.appointments}
     >
+      {invoicesQuery.data && failed && (
+        <LiveMeta
+          updatedAt={invoicesQuery.dataUpdatedAt}
+          onRefresh={() => invoicesQuery.refetch()}
+          isFetching={invoicesQuery.isFetching}
+          failed
+        />
+      )}
+
       <div className="rounded-2xl border border-border bg-card p-5 mb-4">
         <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">
           Outstanding balance
         </p>
-        <p className="mt-1 text-3xl font-semibold">{formatCurrency(outstanding)}</p>
+        {!invoicesQuery.data && !failed ? (
+          <Skeleton className="mt-1 h-9 w-40" />
+        ) : (
+          <p className="mt-1 text-3xl font-semibold tabular-nums">
+            {outstandingKnown ? formatCurrency(outstanding) : "—"}
+          </p>
+        )}
       </div>
 
-      {invoicesQuery.isLoading ? (
-        <p className="text-sm text-muted-foreground">Loading invoices…</p>
-      ) : invoicesQuery.error ? (
-        <p className="text-sm text-destructive">
-          {(invoicesQuery.error as Error).message}
-        </p>
+      {!invoicesQuery.data && failed ? (
+        <LoadError
+          what="your invoices"
+          onRetry={() => invoicesQuery.refetch()}
+          retrying={invoicesQuery.isFetching}
+        />
+      ) : !invoicesQuery.data ? (
+        <div className="space-y-3">
+          {[0, 1].map((i) => (
+            <Skeleton key={i} className="h-32 w-full rounded-2xl" />
+          ))}
+        </div>
       ) : invoices.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No invoices on file.</p>
+        <EmptyState message="No invoices on file." />
       ) : (
         <div className="space-y-3">
           {invoices.map((inv) => {
             const color = STATUS_COLOR[inv.status] ?? sectionColors.appointments;
             const { value, currency } = invoiceAmount(inv);
-            const canPay = inv.status === "issued" || inv.status === "outstanding";
+            const canPay = isDue(inv) && hasAmount(inv);
             const isPaying = payingId === inv.id && payMutation.isPending;
             return (
               <div
@@ -207,22 +281,28 @@ function BillingPage() {
                   title={invoiceTitle(inv)}
                   action={
                     <div className="flex items-center gap-2">
-                      <StatusBadge label={inv.status} color={color} />
+                      <StatusBadge
+                        label={STATUS_LABEL[inv.status] ?? inv.status.replaceAll("-", " ")}
+                        color={color}
+                      />
                       <ChevronRight className="w-4 h-4 text-muted-foreground" />
                     </div>
                   }
                 >
-                  <div className="flex justify-between text-sm">
+                  <div className="flex justify-between gap-3 text-sm">
                     <span className="text-muted-foreground">{fmtDate(inv.date)}</span>
-                    <span className="font-medium">
-                      {formatCurrency(value, currency)}
+                    <span className="font-medium tabular-nums">
+                      {hasAmount(inv) ? formatCurrency(value, currency) : "—"}
                     </span>
                   </div>
-                  {canPay && (
+                  {canPay && sentIds.has(inv.id) ? (
+                    <p className="mt-3 flex items-center gap-2 text-sm text-muted-foreground">
+                      <Check className="w-4 h-4 shrink-0" /> Payment sent. It will show as paid shortly.
+                    </p>
+                  ) : canPay && (
                     <div className="mt-3" onClick={(e) => e.stopPropagation()}>
                       <Button
-                        size="sm"
-                        className="gap-2"
+                        className="h-11 gap-2"
                         disabled={isPaying || submittingInvoiceIdsRef.current.has(inv.id)}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -238,7 +318,7 @@ function BillingPage() {
                       >
                         {isPaying ? (
                           <>
-                            <Loader2 className="w-4 h-4 animate-spin" /> Submitting…
+                            <Loader2 className="w-4 h-4 animate-spin" /> Sending payment…
                           </>
                         ) : (
                           <>

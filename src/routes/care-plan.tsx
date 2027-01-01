@@ -10,7 +10,7 @@ import {
   FileText,
   Printer,
 } from "lucide-react";
-import { DetailPageShell, CardShell, sectionColors } from "@/components/spehr-ui";
+import { DetailPageShell, CardShell, LoadError, sectionColors } from "@/components/spehr-ui";
 import { LiveMeta } from "@/components/live-meta";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -32,6 +32,20 @@ export const Route = createFileRoute("/care-plan")({
 });
 
 type Tab = "diet" | "followup" | "summary";
+
+const TAB_CONTENT: Record<Tab, string> = {
+  summary: "your discharge summary",
+  diet: "your diet and activity instructions",
+  followup: "your follow-up instructions",
+};
+
+// The app is light text on dark inside a fixed-height frame, which prints as
+// near-white text cut off after one page.
+const PRINT_CSS = `@media print {
+  html, body, body div, header { height: auto !important; max-height: none !important; overflow: visible !important; background: none !important; box-shadow: none !important; }
+  body * { color: #111 !important; }
+  nav, main a { display: none !important; }
+}`;
 
 /** Flatten Composition sections (including nested). */
 function flattenSections(sections?: FhirCompositionSection[]): FhirCompositionSection[] {
@@ -64,6 +78,18 @@ function sectionLines(s: FhirCompositionSection | null): string[] {
   return narrativeToLines(s.text?.div);
 }
 
+/** SPEHR writes one section, "Diet: … Activity: …": give each card its part. */
+function splitDietActivity(lines: string[]): { diet: string[]; activity: string[] } | null {
+  const text = lines.join(" ");
+  if (!/^(Diet|Activity):/.test(text)) return null;
+  const part = (re: RegExp) => [re.exec(text)?.[1]?.trim() ?? ""].filter(Boolean);
+  return {
+    // Capital A only: the diet text may itself say "physical activity: …".
+    diet: part(/^Diet:\s*(.*?)(?=\s*\bActivity:|$)/),
+    activity: part(/\bActivity:\s*(.*)$/),
+  };
+}
+
 function CarePlanPage() {
   const mrn = useActiveMrn();
   const cq = useFhirComposition(mrn);
@@ -82,6 +108,7 @@ function CarePlanPage() {
   const sections = flattenSections(composition?.section);
   const dietSec = findSection(sections, ["diet"]);
   const activitySec = findSection(sections, ["activity"]);
+  const combined = dietSec && dietSec === activitySec ? splitDietActivity(sectionLines(dietSec)) : null;
   const educationSec = findSection(sections, ["education", "instruction"]);
   const followUpSec = findSection(sections, ["follow-up", "follow up", "followup"]);
   const precautionSec = findSection(sections, ["precaution", "return", "warning", "call"]);
@@ -92,9 +119,10 @@ function CarePlanPage() {
     /discharge|summary/i.test(conceptText(d.type) + " " + (d.description ?? "")),
   );
 
-  const updatedAt = Math.max(cq.dataUpdatedAt ?? 0, dq.dataUpdatedAt ?? 0) || null;
+  // Everything here comes from the Composition; the DocumentReference only
+  // adds an optional line to the summary, so it never decides the page state.
+  const failed = cq.failed;
   const isFetching = cq.isFetching || dq.isFetching;
-  const loading = cq.isLoading || dq.isLoading;
 
   const handlePrint = () => window.print();
 
@@ -105,22 +133,26 @@ function CarePlanPage() {
       icon={ClipboardList}
       color={sectionColors.records}
     >
-      <LiveMeta
-        updatedAt={updatedAt}
-        onRefresh={() => Promise.all([cq.refresh(), dq.refresh()])}
-        isFetching={isFetching}
-      />
+      <style>{PRINT_CSS}</style>
+      <div className="print:hidden">
+        <LiveMeta
+          updatedAt={cq.dataUpdatedAt}
+          onRefresh={() => Promise.all([cq.refresh(), dq.refresh()])}
+          isFetching={isFetching}
+          failed={failed}
+        />
+      </div>
 
-      <div className="grid grid-cols-3 gap-2 p-1 rounded-xl bg-card border border-border mb-4">
+      <div className="print:hidden grid grid-cols-3 gap-1 p-1 rounded-xl bg-card border border-border mb-4">
         <TabButton active={tab === "summary"} onClick={() => setTab("summary")}>Summary</TabButton>
         <TabButton active={tab === "diet"} onClick={() => setTab("diet")}>Diet & Activity</TabButton>
         <TabButton active={tab === "followup"} onClick={() => setTab("followup")}>Follow-Up</TabButton>
       </div>
 
-      {loading ? (
+      {!cq.data && failed ? (
+        <LoadError what={TAB_CONTENT[tab]} onRetry={cq.refresh} retrying={cq.isFetching} />
+      ) : !cq.data ? (
         <SectionSkeleton />
-      ) : cq.error ? (
-        <p className="text-sm text-destructive">Could not load discharge summary: {cq.error.message}</p>
       ) : !composition ? (
         <CardShell icon={FileText} color={sectionColors.records} title="Discharge Summary">
           <p className="text-sm text-muted-foreground">
@@ -136,7 +168,7 @@ function CarePlanPage() {
           onPrint={handlePrint}
         />
       ) : tab === "diet" ? (
-        <DietActivityView diet={sectionLines(dietSec)} activity={sectionLines(activitySec)} education={sectionLines(educationSec)} />
+        <DietActivityView diet={combined?.diet ?? sectionLines(dietSec)} activity={combined?.activity ?? sectionLines(activitySec)} education={sectionLines(educationSec)} />
       ) : (
         <FollowUpView followUps={sectionLines(followUpSec)} precautions={sectionLines(precautionSec)} />
       )}
@@ -160,24 +192,25 @@ function SummaryView({
   const dateStr = composition.date
     ? new Date(composition.date).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
     : "";
+  const title = composition.title || conceptText(composition.type) || "Discharge Summary";
+  const description = dischargeDoc?.description?.trim();
+  const showDescription = !!description && description.toLowerCase() !== title.trim().toLowerCase();
   return (
     <div className="space-y-3">
       <CardShell
         icon={FileText}
         color={sectionColors.records}
-        title={composition.title ?? conceptText(composition.type) ?? "Discharge Summary"}
+        title={title}
         action={
-          <Button size="sm" variant="ghost" className="h-8 gap-1.5 text-xs" onClick={onPrint}>
+          <Button size="sm" variant="ghost" className="-my-1 -mr-3 h-11 gap-1.5 px-2 text-xs print:hidden" onClick={onPrint}>
             <Printer className="w-3.5 h-3.5" /> Print
           </Button>
         }
       >
-        {dateStr && <p className="text-xs text-muted-foreground mb-3">Finalised {dateStr}</p>}
-        {dischargeDoc?.description && (
-          <p className="text-sm mb-2">{dischargeDoc.description}</p>
-        )}
+        {dateStr && <p className="text-xs text-muted-foreground">Finalised {dateStr}</p>}
+        {showDescription && <p className="mt-2 text-sm leading-relaxed">{description}</p>}
         {!hospitalCourse && !dischargeMeds && (
-          <p className="text-sm text-muted-foreground">
+          <p className="mt-2 text-sm text-muted-foreground">
             Your discharge summary is available — see the Diet & Activity and Follow-Up tabs for details.
           </p>
         )}
@@ -222,8 +255,8 @@ function NarrativeCard({
         <ul className="space-y-2.5">
           {lines.map((line, i) => (
             <li key={i} className="flex gap-2 text-sm leading-relaxed">
-              <span className="mt-1.5 w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: color }} />
-              <span>{line}</span>
+              <span className="mt-2 w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: color }} />
+              <span className="min-w-0 break-words">{line}</span>
             </li>
           ))}
         </ul>
@@ -290,8 +323,8 @@ function InstructionCard({
         <ul className="space-y-2.5">
           {items.map((line, i) => (
             <li key={i} className="flex gap-2 text-sm leading-relaxed">
-              <span className="mt-1.5 w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: color }} />
-              <span>{line}</span>
+              <span className="mt-2 w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: color }} />
+              <span className="min-w-0 break-words">{line}</span>
             </li>
           ))}
         </ul>
@@ -319,7 +352,9 @@ function TabButton({ active, onClick, children }: { active: boolean; onClick: ()
   return (
     <button
       onClick={onClick}
-      className={`h-10 rounded-lg text-sm font-medium transition-colors ${active ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
+      type="button"
+      aria-pressed={active}
+      className={`h-11 rounded-lg px-1 text-[13px] leading-tight font-medium transition-colors ${active ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
     >
       {children}
     </button>
