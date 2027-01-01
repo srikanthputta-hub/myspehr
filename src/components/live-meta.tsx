@@ -67,7 +67,7 @@ export function LiveMeta({
       </div>
       <p className="mt-1 text-[11px] normal-case tracking-normal text-muted-foreground">
         {label && !failed ? `Updated ${label}. ` : ""}
-        New chart entries can take a minute or two to show up here.
+        New chart entries can take five to ten minutes to show up here.
       </p>
     </div>
   );
