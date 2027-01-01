@@ -51,6 +51,7 @@ export interface FhirMedicationRequest {
   resourceType: "MedicationRequest";
   id: string;
   status?: string; // active | on-hold | cancelled | completed | stopped | draft
+  statusReason?: FhirCodeableConcept;
   intent?: string; // order | plan | proposal
   authoredOn?: string;
   medicationCodeableConcept?: FhirCodeableConcept;
@@ -268,7 +269,7 @@ interface UseLiveFhirOpts<TOut> {
 
 export function useLiveFhir<TOut>(opts: UseLiveFhirOpts<TOut>): UseQueryResult<TOut, Error> & {
   refresh: () => Promise<unknown>;
-  /** The latest read failed. Unlike `isError`, this stays true while a page
+  /** The latest read failed, or cannot run offline. Unlike `isError`, this stays true while a page
    * that never loaded is trying again, so its error does not blink away. */
   failed: boolean;
 } {
@@ -286,7 +287,8 @@ export function useLiveFhir<TOut>(opts: UseLiveFhirOpts<TOut>): UseQueryResult<T
     },
   });
   const refresh = useCallback(() => qc.invalidateQueries({ queryKey: opts.key }), [qc, opts.key]);
-  const failed = q.isError || (q.data === undefined && q.errorUpdateCount > 0);
+  // Paused: the phone is offline, so the read cannot even start.
+  const failed = q.isError || q.isPaused || (q.data === undefined && q.errorUpdateCount > 0);
   return Object.assign(q, { refresh, failed });
 }
 
@@ -431,7 +433,9 @@ export function medicationGroup(m: FhirMedicationRequest): MedGroup {
   const cats = (m.category ?? []).map((c) => conceptText(c).toLowerCase());
   const isInpatient = cats.some((c) => c.includes("inpatient") || c.includes("discharge") === false && c.includes("hospital"));
   const isOutpatient = cats.some((c) => c.includes("outpatient") || c.includes("community") || c.includes("discharge"));
-  if (status === "completed" || status === "stopped") return "administered";
+  // "stopped" is also how SPEHR sends an order it rejected (e.g. an allergy
+  // conflict), so it must never read as a medicine the patient was given.
+  if (status === "completed") return "administered";
   if (status === "active" && isInpatient) return "administered";
   if (status === "active" && isOutpatient) return "outpatient";
   if (status === "active") return "outpatient";
@@ -511,18 +515,26 @@ export function observationValue(o: FhirObservation): string {
 
 /* ---------- Deduplication helpers ---------- */
 
+/**
+ * One row per medicine, status and instruction. SPEHR sends the same order
+ * twice after discharge, "10 mg PO" and "10 mg PO Daily": when one instruction
+ * is the start of the other, only the fuller one is kept.
+ */
 export function dedupeMedications(list: FhirMedicationRequest[]): FhirMedicationRequest[] {
-  const seen = new Set<string>();
+  const sig = (m: FhirMedicationRequest) =>
+    (m.dosageInstruction?.[0]?.text ?? "").toLowerCase().trim();
+  const extendsSig = (long: string, short: string) =>
+    long === short || short === "" || long.startsWith(`${short} `);
   const out: FhirMedicationRequest[] = [];
   for (const m of list) {
-    const key = [
-      medicationName(m).toLowerCase().trim(),
-      (m.status ?? "").toLowerCase(),
-      (m.dosageInstruction?.[0]?.text ?? "").toLowerCase().trim(),
-    ].join("|");
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(m);
+    const same = out.findIndex(
+      (o) =>
+        medicationName(o).toLowerCase().trim() === medicationName(m).toLowerCase().trim() &&
+        (o.status ?? "").toLowerCase() === (m.status ?? "").toLowerCase() &&
+        (extendsSig(sig(o), sig(m)) || extendsSig(sig(m), sig(o))),
+    );
+    if (same < 0) out.push(m);
+    else if (sig(m).length > sig(out[same]).length) out[same] = m;
   }
   return out;
 }
@@ -618,7 +630,7 @@ export function vitalKind(o: FhirObservation): VitalKind | null {
   if (!text) return null;
   // Before "pulse": "Oxygen saturation … by Pulse oximetry" is not a heart
   // rate, while "Heart rate by Pulse oximetry" is.
-  if (!/(heart|pulse) rate/.test(text) && /(oxygen|spo2|sp02|sao2|oximetry)/.test(text)) return "spo2";
+  if (!/(heart|pulse|respiratory|resp) rate/.test(text) && /(oxygen|spo2|sp02|sao2|oximetry)/.test(text)) return "spo2";
   if (/(heart rate|pulse)/.test(text)) return "hr";
   if (/(blood pressure|systolic|diastolic|bp)/.test(text)) return "bp";
   if (/(respiratory rate|resp rate)/.test(text)) return "rr";

@@ -78,6 +78,17 @@ function sectionLines(s: FhirCompositionSection | null): string[] {
   return narrativeToLines(s.text?.div);
 }
 
+/** SPEHR writes one section, "Diet: … Activity: …": give each card its part. */
+function splitDietActivity(lines: string[]): { diet: string[]; activity: string[] } | null {
+  const text = lines.join(" ");
+  if (!/^(diet|activity):/i.test(text)) return null;
+  const part = (re: RegExp) => [re.exec(text)?.[1]?.trim() ?? ""].filter(Boolean);
+  return {
+    diet: part(/^diet:\s*(.*?)(?=\s*\bactivity:|$)/i),
+    activity: part(/\bactivity:\s*(.*)$/i),
+  };
+}
+
 function CarePlanPage() {
   const mrn = useActiveMrn();
   const cq = useFhirComposition(mrn);
@@ -96,6 +107,7 @@ function CarePlanPage() {
   const sections = flattenSections(composition?.section);
   const dietSec = findSection(sections, ["diet"]);
   const activitySec = findSection(sections, ["activity"]);
+  const combined = dietSec && dietSec === activitySec ? splitDietActivity(sectionLines(dietSec)) : null;
   const educationSec = findSection(sections, ["education", "instruction"]);
   const followUpSec = findSection(sections, ["follow-up", "follow up", "followup"]);
   const precautionSec = findSection(sections, ["precaution", "return", "warning", "call"]);
@@ -108,7 +120,7 @@ function CarePlanPage() {
 
   // Everything here comes from the Composition; the DocumentReference only
   // adds an optional line to the summary, so it never decides the page state.
-  const failed = cq.failed || cq.isPaused;
+  const failed = cq.failed;
   const isFetching = cq.isFetching || dq.isFetching;
 
   const handlePrint = () => window.print();
@@ -155,7 +167,7 @@ function CarePlanPage() {
           onPrint={handlePrint}
         />
       ) : tab === "diet" ? (
-        <DietActivityView diet={sectionLines(dietSec)} activity={sectionLines(activitySec)} education={sectionLines(educationSec)} />
+        <DietActivityView diet={combined?.diet ?? sectionLines(dietSec)} activity={combined?.activity ?? sectionLines(activitySec)} education={sectionLines(educationSec)} />
       ) : (
         <FollowUpView followUps={sectionLines(followUpSec)} precautions={sectionLines(precautionSec)} />
       )}

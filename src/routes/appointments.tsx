@@ -530,7 +530,8 @@ function AppointmentsPage() {
             />
           )}
           {upcoming.map(visitCard)}
-          {upcoming.length === 0 && !failed && (
+          {upcoming.length === 0 && loading && <Skeleton className="h-32 w-full rounded-2xl" />}
+          {upcoming.length === 0 && !failed && !loading && (
             <p className="text-sm text-muted-foreground">No upcoming or pending appointments.</p>
           )}
           {past.length > 0 && (

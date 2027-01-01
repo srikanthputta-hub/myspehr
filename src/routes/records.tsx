@@ -42,13 +42,30 @@ function Detail({ label, value }: { label: string; value: string }) {
   );
 }
 
+/** SPEHR sends the status only as a code ("active"), with no display text. */
 function conditionStatus(c: FhirCondition): string {
-  return conceptText(c.clinicalStatus) || "";
+  return conceptText(c.clinicalStatus) || c.clinicalStatus?.coding?.[0]?.code || "";
+}
+
+function isActiveCondition(c: FhirCondition): boolean {
+  return ["active", "recurrence", "relapse"].includes(conditionStatus(c).toLowerCase());
+}
+
+/** SPEHR files the same condition at admission and again in its live feed. */
+function dedupeConditions(raw: FhirCondition[]): FhirCondition[] {
+  const byKey = new Map<string, FhirCondition>();
+  for (const c of raw) {
+    const name = conceptText(c.code).trim().toLowerCase();
+    const key = name ? `${name}|${isActiveCondition(c)}` : c.id;
+    const kept = byKey.get(key);
+    byKey.set(key, kept ? { ...c, ...kept } : c);
+  }
+  return Array.from(byKey.values());
 }
 
 function ConditionRow({ c }: { c: FhirCondition }) {
   const status = conditionStatus(c).toLowerCase();
-  const active = status === "active";
+  const active = isActiveCondition(c);
   const color = active ? sectionColors.records : "oklch(0.65 0.04 240)";
   const title = conceptText(c.code) || "Condition";
   return (
@@ -233,17 +250,18 @@ function RecordsPage() {
   const cq = useFhirConditions(mrn);
   const aq = useFhirAllergies(mrn);
 
-  const conditions = cq.data ?? [];
+  const conditions = dedupeConditions(cq.data ?? []);
   const allergies = dedupeAllergiesBySubstance(aq.data ?? []);
 
-  const active = conditions.filter((c) => conditionStatus(c).toLowerCase() === "active");
-  const resolved = conditions.filter((c) => conditionStatus(c).toLowerCase() !== "active");
+  const active = conditions.filter(isActiveCondition);
+  const resolved = conditions.filter((c) => !isActiveCondition(c));
 
-  const conditionsFailed = cq.failed || cq.isPaused;
-  const allergiesFailed = aq.failed || aq.isPaused;
+  const conditionsFailed = cq.failed;
+  const allergiesFailed = aq.failed;
   // Two lists on one page: the time shown is the older of the two.
   const updatedTimes = [cq.dataUpdatedAt, aq.dataUpdatedAt].filter(Boolean);
-  const updatedAt = updatedTimes.length ? Math.min(...updatedTimes) : null;
+  const firstLoad = [cq, aq].some((q) => q.data === undefined && !q.failed);
+  const updatedAt = updatedTimes.length && !firstLoad ? Math.min(...updatedTimes) : null;
   const isFetching = cq.isFetching || aq.isFetching;
   const refresh = () => Promise.all([cq.refresh(), aq.refresh()]);
 

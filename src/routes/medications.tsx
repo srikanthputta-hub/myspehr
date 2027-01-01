@@ -17,6 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useActiveMrn } from "@/features/_shared/use-active-mrn";
 import {
   useFhirMedications,
+  conceptText,
   medicationName,
   medicationGroup,
   dedupeMedications,
@@ -32,10 +33,16 @@ export const Route = createFileRoute("/medications")({
 const STATUS_COLOR: Record<string, string> = {
   active: sectionColors.medications,
   "on-hold": "oklch(0.78 0.12 80)",
+  draft: "oklch(0.78 0.12 80)",
   completed: "oklch(0.65 0.04 240)",
   stopped: "oklch(0.65 0.04 240)",
   cancelled: "oklch(0.65 0.04 240)",
 };
+
+/** "draft" is an order still waiting for the pharmacist. */
+function statusLabel(status: string): string {
+  return status === "draft" ? "Pending" : status.replace(/-/g, " ");
+}
 
 function dosageText(m: FhirMedicationRequest) {
   return m.dosageInstruction?.[0]?.text ?? "";
@@ -70,7 +77,7 @@ function MedRow({ m }: { m: FhirMedicationRequest }) {
             )}
             {m.status && (
               <div className="mt-1.5 flex">
-                <StatusBadge label={m.status.replace(/-/g, " ")} color={color} />
+                <StatusBadge label={statusLabel(m.status)} color={color} />
               </div>
             )}
           </div>
@@ -83,7 +90,10 @@ function MedRow({ m }: { m: FhirMedicationRequest }) {
           {m.authoredOn && (
             <Detail label="Prescribed" value={formatDay(m.authoredOn)} />
           )}
-          {m.status && <Detail label="Status" value={m.status.replace(/-/g, " ")} />}
+          {m.status && <Detail label="Status" value={statusLabel(m.status)} />}
+          {conceptText(m.statusReason) && (
+            <Detail label="Reason" value={conceptText(m.statusReason)} />
+          )}
         </dl>
       </AccordionContent>
     </AccordionItem>
@@ -135,7 +145,7 @@ function MedGroup({ id, title, items }: { id: string; title: string; items: Fhir
 function MedicationsPage() {
   const mrn = useActiveMrn();
   const q = useFhirMedications(mrn);
-  const failed = q.failed || q.isPaused;
+  const failed = q.failed;
   const all = dedupeMedications(q.data ?? []);
 
   const administered = all.filter((m) => medicationGroup(m) === "administered");

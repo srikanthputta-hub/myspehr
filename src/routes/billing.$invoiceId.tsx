@@ -176,7 +176,7 @@ function InvoiceDetailPage() {
         <div className="mx-4 mt-4">
           <LoadError
             what="this invoice"
-            onRetry={() => invoiceQ.refetch()}
+            onRetry={() => Promise.all([invoiceQ.refetch(), chargesQ.refetch()])}
             retrying={invoiceQ.isFetching}
           />
         </div>

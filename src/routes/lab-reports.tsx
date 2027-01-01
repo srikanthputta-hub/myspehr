@@ -61,11 +61,9 @@ type LabSeverity = "critical" | "abnormal";
  */
 function rangeSeverity(o: FhirObservation): LabSeverity | null {
   const value = o.valueQuantity?.value;
-  const range = o.referenceRange?.[0];
+  const range = numericRange(o);
   if (value === undefined || !range) return null;
-  const lo = range.low?.value;
-  const hi = range.high?.value;
-  if (lo === undefined && hi === undefined) return null;
+  const { lo, hi } = range;
   const span = (hi ?? lo ?? 0) - (lo ?? hi ?? 0) || Math.abs(hi ?? lo ?? 1) || 1;
   if (lo !== undefined && value < lo) {
     return value < lo - span * 0.8 ? "critical" : "abnormal";
@@ -76,65 +74,79 @@ function rangeSeverity(o: FhirObservation): LabSeverity | null {
   return null;
 }
 
+/** The reference range as numbers. SPEHR sends it only as text: "3.5–5.1" or
+ * "<0.04". Anything else written out is left to the lab's flag. */
+function numericRange(o: FhirObservation): { lo?: number; hi?: number } | null {
+  const range = o.referenceRange?.[0];
+  if (!range) return null;
+  const lo = range.low?.value;
+  const hi = range.high?.value;
+  if (lo !== undefined || hi !== undefined) return { lo, hi };
+  const text = (range.text ?? "").trim();
+  const between = /^(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)$/.exec(text);
+  if (between) return { lo: Number(between[1]), hi: Number(between[2]) };
+  const limit = /^([<>≤≥])=?\s*(\d+(?:\.\d+)?)$/.exec(text);
+  if (!limit) return null;
+  return /[<≤]/.test(limit[1]) ? { hi: Number(limit[2]) } : { lo: Number(limit[2]) };
+}
+
 /** True when this result carries a number AND a numeric range to judge it by. */
 function hasNumericRange(o: FhirObservation): boolean {
-  const range = o.referenceRange?.[0];
-  return (
-    o.valueQuantity?.value !== undefined &&
-    (range?.low?.value !== undefined || range?.high?.value !== undefined)
-  );
+  return o.valueQuantity?.value !== undefined && numericRange(o) !== null;
 }
 
-/** The lab's flags as codes; some servers send the bare code as text. */
-function flagCodes(o: FhirObservation): string[] {
-  return (o.interpretation ?? [])
-    .flatMap((c) => [...(c.coding ?? []).map((x) => x.code), c.text])
-    .map((code) => (code ?? "").trim().toUpperCase());
-}
+type LabFlag = { severity: LabSeverity | null; direction: "High" | "Low" | null };
 
 /**
- * Severity according to the lab's own `interpretation` flags. Codes follow
- * common v2-0078 ObservationInterpretation conventions, with a text fallback
- * for servers that only populate `.text`.
+ * The lab's own `interpretation`, or null when it sent none. The words win
+ * over the code: SPEHR codes both "NORMAL" and "CRITICAL" as "A" and only the
+ * text tells them apart. Codes follow v2-0078 ObservationInterpretation.
  */
-function flagSeverity(o: FhirObservation): LabSeverity | null {
-  const codes = flagCodes(o);
-  if (codes.some((c) => c === "HH" || c === "LL" || c === "AA")) return "critical";
-  if (codes.some((c) => c === "H" || c === "L" || c === "A" || c === "HU" || c === "LU"))
-    return "abnormal";
-  const text = conceptListText(o.interpretation).toLowerCase();
-  if (text.includes("critical")) return "critical";
-  if (text.includes("abnormal") || /\b(high|low)\b/.test(text)) return "abnormal";
+function labFlag(o: FhirObservation): LabFlag | null {
+  const list = o.interpretation ?? [];
+  const words = list
+    .flatMap((c) => [c.text, ...(c.coding ?? []).map((x) => x.display)])
+    .join(" ")
+    .toLowerCase();
+  const codes = list
+    .flatMap((c) => [...(c.coding ?? []).map((x) => x.code), c.text])
+    .map((code) => (code ?? "").trim().toUpperCase());
+  const has = (...wanted: string[]) => codes.some((c) => wanted.includes(c));
+  const direction =
+    has("H", "HH", "HU") || /\bhigh\b/.test(words)
+      ? "High"
+      : has("L", "LL", "LU") || /\blow\b/.test(words)
+        ? "Low"
+        : null;
+  if (/critical/.test(words) || has("HH", "LL", "AA")) return { severity: "critical", direction };
+  if (/\bnormal\b/.test(words) || has("N")) return { severity: null, direction: null };
+  if (direction || /abnormal/.test(words) || has("A")) return { severity: "abnormal", direction };
   return null;
 }
 
 /**
  * Classify a lab's severity for the UI badge. The value-vs-range comparison
  * decides WHETHER a result is out of range (H6); how serious it is comes from
- * the lab's flag when it sent one, because only the lab knows its critical
- * limits (potassium 6.2 is HH, glucose 188 is just H). Without a flag the
- * span rule in rangeSeverity decides. With no numeric range to compare (e.g.
- * qualitative results like "Negative") the flag alone decides.
+ * the lab's flag, because only the lab knows its critical limits (potassium
+ * 6.2 is critical, glucose 188 is just high). Without a flag, or with one that
+ * contradicts the number, the span rule in rangeSeverity decides. With no
+ * numeric range to compare (e.g. qualitative results) the flag alone decides.
  */
 function labSeverity(o: FhirObservation): LabSeverity | null {
-  if (!hasNumericRange(o)) return flagSeverity(o);
+  const flag = labFlag(o);
+  if (!hasNumericRange(o)) return flag?.severity ?? null;
   const byRange = rangeSeverity(o);
-  return byRange && (flagSeverity(o) ?? byRange);
+  if (!byRange || !flag?.severity) return byRange;
+  if (flag.severity === "critical") return "critical";
+  return flag.direction && flag.direction !== labDirection(o) ? byRange : flag.severity;
 }
 
 /** Which side of the range an out-of-range result is on, when known. */
 function labDirection(o: FhirObservation): "High" | "Low" | null {
-  if (hasNumericRange(o)) {
-    if (!rangeSeverity(o)) return null;
-    const low = o.referenceRange?.[0]?.low?.value;
-    return low !== undefined && o.valueQuantity!.value! < low ? "Low" : "High";
-  }
-  const codes = flagCodes(o);
-  if (codes.some((c) => c === "H" || c === "HH" || c === "HU" || /\bHIGH\b/.test(c)))
-    return "High";
-  if (codes.some((c) => c === "L" || c === "LL" || c === "LU" || /\bLOW\b/.test(c)))
-    return "Low";
-  return null;
+  if (!hasNumericRange(o)) return labFlag(o)?.direction ?? null;
+  if (!rangeSeverity(o)) return null;
+  const lo = numericRange(o)?.lo;
+  return lo !== undefined && o.valueQuantity!.value! < lo ? "Low" : "High";
 }
 
 const FLAG_WORDS: Record<string, string> = {
@@ -145,11 +157,17 @@ const FLAG_WORDS: Record<string, string> = {
   L: "Low",
   A: "Abnormal",
   N: "Normal",
+  CRITICAL: "Critical",
+  HIGH: "High",
+  LOW: "Low",
+  NORMAL: "Normal",
 };
 
 /** The lab's flag in words: some labs send only the code ("HH"). */
 function interpretationText(o: FhirObservation): string {
-  const text = conceptListText(o.interpretation) || flagCodes(o).filter(Boolean).join(", ");
+  const text =
+    conceptListText(o.interpretation) ||
+    (o.interpretation ?? []).flatMap((c) => (c.coding ?? []).map((x) => x.code)).join(", ");
   return FLAG_WORDS[text.toUpperCase()] ?? text;
 }
 
@@ -202,7 +220,7 @@ function referenceRangeText(o: FhirObservation): string {
 function LabReportsPage() {
   const mrn = useActiveMrn();
   const q = useFhirLabs(mrn);
-  const failed = q.failed || q.isPaused;
+  const failed = q.failed;
   const labs = dedupeObservations(q.data ?? []);
   const [selected, setSelected] = useState<FhirObservation | null>(null);
 

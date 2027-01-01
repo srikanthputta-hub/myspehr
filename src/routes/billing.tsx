@@ -203,7 +203,9 @@ function BillingPage({ payment }: { payment: ReturnType<typeof usePayInvoice> })
 
   // Stays true while a list that never loaded is trying again.
   const failed =
-    invoicesQuery.isError || (!invoicesQuery.data && invoicesQuery.errorUpdateCount > 0);
+    invoicesQuery.isError ||
+    invoicesQuery.isPaused ||
+    (!invoicesQuery.data && invoicesQuery.errorUpdateCount > 0);
   const invoices = invoicesQuery.data ?? [];
   const due = invoices.filter(isDue);
   const outstanding = due.reduce((sum, i) => sum + invoiceAmount(i).value, 0);
